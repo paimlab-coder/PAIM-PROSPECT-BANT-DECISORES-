@@ -343,6 +343,9 @@ def _run_search(fn, args, label):
     app.logger.info('prospect INICIO %s | rss=%s MB', label, rss_mb())
     try:
         return fn(*args)
+    except Exception:
+        app.logger.exception('prospect ERRO %s', label)
+        raise
     finally:
         app.logger.info('prospect FIM %s | %.1fs | rss=%s MB', label, time.time() - started, rss_mb())
         _search_lock.release()
@@ -380,13 +383,22 @@ CNAE_TO_SEGMENT = {
     '5210-9/99': 'Depósitos de mercadorias para terceiros, exceto armazéns gerais e guarda-móveis',
     '5211-7/01': 'Operador logístico', '5210-9/01': 'Operador logístico',
     '5250-8/04': 'Operador logístico',
-    '5211-7/02': 'Centro de distribuição', '5210-9/02': 'Centro de distribuição',
+    '5211-7/02': 'Self storage e guarda-móveis', '5210-9/02': 'Self storage e guarda-móveis',
     '4930-2/02': 'Transportadora',
     '1099-6/99': 'Alimentos',
     '1113-5/02': 'Bebidas',
     '3101-2/00': 'Moveleira',
     '2121-1/01': 'Farmacêutica',
     '4790-3/02': 'E-commerce',
+    '1112-7/00': 'Vinícola',
+    '1733-8/00': 'Embalagens', '2222-6/00': 'Embalagens',
+    '1721-4/00': 'Papel e celulose',
+    '4693-1/00': 'Atacadista',
+    '4711-3/02': 'Supermercado',
+    '4713-0/01': 'Varejo',
+    '4644-3/01': 'Saúde e hospitalar',
+    '2910-7/01': 'Automotiva',
+    '1610-2/01': 'Madeira e derivados',
 }
 
 
@@ -506,6 +518,57 @@ def news_api():
     return jsonify({'ok': True, 'items': uniq, 'erros': erros, 'fetchedAt': _time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime()), 'fonte': 'Google Notícias (RSS)'})
 
 
+@app.route('/api/diagnostico')
+def api_diagnostico():
+    """Testa, passo a passo, o acesso ao Overture a partir do Render. Abra /api/diagnostico logado e envie o resultado."""
+    import urllib.request
+    out = {'versao_overturemaps': None, 'rss_inicial_mb': rss_mb(), 'passos': []}
+    if not _search_lock.acquire(blocking=False):
+        return jsonify({'erro': 'ha uma busca em andamento; tente depois'}), 409
+    try:
+        def passo(nome, fn):
+            t = time.time()
+            try:
+                r = fn()
+                out['passos'].append({'passo': nome, 'ok': True, 'seg': round(time.time() - t, 1), 'detalhe': r, 'rss_mb': rss_mb()})
+                return r
+            except Exception as exc:
+                out['passos'].append({'passo': nome, 'ok': False, 'seg': round(time.time() - t, 1),
+                                      'erro': f'{type(exc).__name__}: {str(exc)[:300]}', 'rss_mb': rss_mb()})
+                return None
+        try:
+            import importlib.metadata as md
+            out['versao_overturemaps'] = md.version('overturemaps')
+            out['versao_pyarrow'] = md.version('pyarrow')
+        except Exception:
+            pass
+
+        def http(url):
+            def _f():
+                req = urllib.request.Request(url, headers={'User-Agent': latam.NOMINATIM_UA})
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    return f'HTTP {r.status}'
+            return _f
+        passo('STAC catalogo', http('https://stac.overturemaps.org/catalog.json'))
+        passo('S3 listagem de releases', lambda: latam.overture_release())
+        rel = out['passos'][-1].get('detalhe')
+
+        def ler():
+            n = 0
+            bbox = latam.bbox_around(-34.9058, -56.1913, 3)
+            rd = latam.s3_reader(rel, bbox)
+            for b in rd:
+                n += b.num_rows
+                if n >= 200:
+                    break
+            return f'{n} lugares lidos (raio 3 km, Montevideu), release {rel}'
+        passo('Leitura S3 (raio 3 km)', ler)
+        out['rss_final_mb'] = rss_mb()
+        return jsonify(out)
+    finally:
+        _search_lock.release()
+
+
 @app.route('/api/prospect', methods=['GET','POST'])
 def prospect_api():
     payload = request.args.to_dict() if request.method == 'GET' else (request.get_json(silent=True) or {})
@@ -524,6 +587,9 @@ def prospect_api():
         km = max(5, min(MAX_KM, int(payload.get('km', 20))))
         limit = max(1, min(MAX_LIMIT, int(payload.get('limit', 50))))
         min_score = max(0, min(100, int(payload.get('min_score', 0))))
+        lat = lon = None
+        if str(payload.get('lat', '')).strip() and str(payload.get('lon', '')).strip():
+            lat, lon = float(payload['lat']), float(payload['lon'])
 
         if not city or not uf or not segment:
             return jsonify({
@@ -534,7 +600,7 @@ def prospect_api():
         if iso == 'BR':
             task = (engine.prospect, (city, uf, segment, km, limit, min_score))
         elif iso in latam.SUPPORTED:
-            task = (latam.prospect, (iso, region, city, segment, segment_es, km, limit, min_score, segment_en))
+            task = (latam.prospect, (iso, region, city, segment, segment_es, km, limit, min_score, segment_en, None, lat, lon))
         else:
             return jsonify({'ok': False, 'error': f'País não suportado: {iso}.'}), 400
 
