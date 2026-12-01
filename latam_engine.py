@@ -401,6 +401,37 @@ def _urlopen_retry(url, *args, **kwargs):
             raise
 
 
+OVERTURE_DEFAULT_RELEASE = '2026-11-18.0'  # ultima conhecida; o Overture mantem so ~2 meses de releases publicas
+_release_cache = {'v': None, 't': 0.0}
+
+
+def overture_release(core=None):
+    """Release do Overture sem passar pelo catalogo STAC: 1) env OVERTURE_RELEASE; 2) listagem anonima do
+    bucket S3 (host diferente do STAC); 3) release padrao conhecida."""
+    env = os.environ.get('OVERTURE_RELEASE')
+    if env:
+        return env
+    if _release_cache['v'] and time.time() - _release_cache['t'] < 6 * 3600:
+        return _release_cache['v']
+    found = None
+    try:
+        import urllib.request, xml.etree.ElementTree as ET
+        url = 'https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/&delimiter=/'
+        req = urllib.request.Request(url, headers={'User-Agent': NOMINATIM_UA})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            root = ET.fromstring(r.read())
+        ns = {'s': root.tag.split('}')[0].strip('{')}
+        names = [e.text.split('/')[1] for e in root.findall('.//s:CommonPrefixes/s:Prefix', ns)
+                 if e.text and re.match(r'release/\d{4}-\d{2}-\d{2}\.\d+/', e.text)]
+        if names:
+            found = sorted(names)[-1]
+    except Exception:
+        found = None
+    _release_cache['v'] = found or OVERTURE_DEFAULT_RELEASE
+    _release_cache['t'] = time.time()
+    return _release_cache['v']
+
+
 def _patch_overture_http(core):
     if getattr(core, '_paim_http_patched', False):
         return
@@ -488,16 +519,21 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
     if reader_factory is None:
         from overturemaps import core
         _patch_overture_http(core)
-        release = os.environ.get('OVERTURE_RELEASE') or None  # opcional: fixa a release e evita consultar o catalogo
 
         def reader_factory(b):
+            release = overture_release(core)
+            erros = []
+            # 1) leitura direta no S3 (nao depende do catalogo STAC, que recusa o IP do Render com HTTP 429)
+            try:
+                return core.record_batch_reader('place', bbox=b, release=release, stac=False)
+            except Exception as exc:
+                erros.append(f'S3 direto: {type(exc).__name__}: {exc}')
+            # 2) com o catalogo STAC (mais rapido quando responde)
             try:
                 return core.record_batch_reader('place', bbox=b, release=release, stac=True)
-            except Exception as exc1:
-                try:
-                    return core.record_batch_reader('place', bbox=b, release=release)
-                except Exception as exc2:
-                    raise RuntimeError(f'Overture Maps indisponivel agora (catalogo/dados): {type(exc2).__name__}: {exc2}') from exc1
+            except Exception as exc:
+                erros.append(f'STAC: {type(exc).__name__}: {exc}')
+            raise RuntimeError('Overture Maps indisponivel agora (release ' + str(release) + '): ' + ' | '.join(erros))
 
     reader = reader_factory(bbox)
     cat_terms, name_terms = segment_terms(segment, segment_es, segment_en)
