@@ -464,8 +464,9 @@ class FileByFileReader:
     """Le o Parquet do Overture UM ARQUIVO POR VEZ, so os grupos de linhas que cruzam o bbox, e para antes de
     estourar a memoria do Render gratuito (devolve o que ja achou; .truncated=True e .stop_reason explicam)."""
 
-    def __init__(self, source, bbox, filesystem, max_rss_mb=None):
+    def __init__(self, source, bbox, filesystem, max_rss_mb=None, files=None):
         self.source, self.bbox, self.fs = source, bbox, filesystem
+        self.files = files
         self.max_rss = MAX_RSS_MB if max_rss_mb is None else max_rss_mb
         self.truncated = False
         self.stop_reason = ''
@@ -473,6 +474,8 @@ class FileByFileReader:
         self.files_done = 0
 
     def _files(self):
+        if self.files is not None:
+            return list(self.files)
         import pyarrow.fs as pafs
         infos = self.fs.get_file_info(pafs.FileSelector(self.source, recursive=False))
         return sorted(i.path for i in infos if i.type == pafs.FileType.File)
@@ -524,6 +527,32 @@ class FileByFileReader:
                 pf = md = None
                 gc.collect()
             self.files_done += 1
+
+
+def stac_files(release, bbox):
+    """Lista de arquivos do Overture que cruzam o bbox, via STAC (uma unica requisicao a collections.parquet,
+    com repeticao em 429). E o caminho que funcionava antes. Levanta excecao com o motivo real se falhar."""
+    import io
+    import pyarrow.parquet as pq
+    import pyarrow.compute as pc
+    xmin, ymin, xmax, ymax = bbox
+    url = f'https://stac.overturemaps.org/{release}/collections.parquet'
+    with _urlopen_retry(url, timeout=60) as resp:
+        data = resp.read()
+    try:
+        table = pq.read_table(io.BytesIO(data), columns=['collection', 'type', 'bbox', 'assets'])
+    except Exception:
+        table = pq.read_table(io.BytesIO(data))
+    del data
+    flt = ((pc.field('collection') == 'place') & (pc.field('type') == 'Feature')
+           & (pc.field('bbox', 'xmin') < xmax) & (pc.field('bbox', 'xmax') > xmin)
+           & (pc.field('bbox', 'ymin') < ymax) & (pc.field('bbox', 'ymax') > ymin))
+    hit = table.filter(flt)
+    out = []
+    for a in hit.column('assets').to_pylist():
+        href = a['aws']['alternate']['s3']['href']
+        out.append(href[len('s3://'):] if href.startswith('s3://') else href)
+    return out
 
 
 def _patch_overture_http(core):
@@ -611,26 +640,26 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
     bbox = bbox_around(lat, lon, km)
 
     if reader_factory is None:
-        if os.environ.get('OVERTURE_S3', '0') != '1':
-            # Leitura do Overture fora do Brasil derruba o plano gratuito (512 MB): desligada ate ser reescrita.
-            raise RuntimeError('Overture Maps desativado neste servidor (limite de memoria do plano gratuito); usando OpenStreetMap.')
+        if os.environ.get('OVERTURE_OFF', '0') == '1':
+            raise RuntimeError('Overture Maps desligado neste servidor (OVERTURE_OFF=1); usando OpenStreetMap.')
         from overturemaps import core
         _patch_overture_http(core)
 
         def reader_factory(b):
+            import pyarrow.fs as pafs
             release = overture_release(core)
-            erros = []
-            # 1) leitura direta no S3 (nao depende do catalogo STAC, que recusa o IP do Render com HTTP 429)
             try:
-                return s3_reader(release, b)
+                files = stac_files(release, b)
             except Exception as exc:
-                erros.append(f'S3 direto: {type(exc).__name__}: {exc}')
-            # 2) com o catalogo STAC (mais rapido quando responde)
-            try:
-                return core.record_batch_reader('place', bbox=b, release=release, stac=True)
-            except Exception as exc:
-                erros.append(f'STAC: {type(exc).__name__}: {exc}')
-            raise RuntimeError('Overture Maps indisponivel agora (release ' + str(release) + '): ' + ' | '.join(erros))
+                files = None
+                stac_err = f'{type(exc).__name__}: {exc}'
+            fs_ = pafs.S3FileSystem(anonymous=True, region='us-west-2', connect_timeout=20, request_timeout=60)
+            if files is not None:
+                # so os arquivos da regiao, lidos um por vez e com trava de memoria
+                return FileByFileReader(None, b, fs_, files=files)
+            if os.environ.get('OVERTURE_FULLSCAN', '0') == '1':
+                return s3_reader(release, b, filesystem=fs_)
+            raise RuntimeError('Catalogo STAC do Overture indisponivel agora (release ' + str(release) + '): ' + stac_err)
 
     reader = reader_factory(bbox)
     cat_terms, name_terms = segment_terms(segment, segment_es, segment_en)
