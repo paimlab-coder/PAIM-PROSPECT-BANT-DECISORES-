@@ -1438,7 +1438,7 @@
                     <section class="view" id="v-gov">
                         <h1>Configurações &amp; Governança</h1>
                         <div class="card">
-                            <div id="govStatus" class="status"><div class="kv"><span>Backend</span><div><a href="https://paim-ia-prospect-2-0-cld.onrender.com/api/health" target="_blank" rel="noopener">https://paim-ia-prospect-2-0-cld.onrender.com</a></div><span>Versão do motor</span><div>52-global</div><span>Status</span><div>Online</div><span>Registros no Hub</span><div>0 (0 vindos da prospecção)</div><span>Prospects na última busca</span><div>0</div><span>Lista BDR</span><div>0 contas</div><span>Armazenamento</span><div>Somente na memória desta aba. Exporte (CSV/XLSX) antes de fechar ou recarregar a página.</div><span>Mapas</span><div>OpenStreetMap via Leaflet, sem chave de API.</div></div></div>
+                            <div id="govStatus" class="status"><div class="kv"><span>Backend</span><div><a href="/api/health" target="_blank" rel="noopener">este servidor (mesmo endereço do painel)</a></div><span>Versão do motor</span><div>52-global</div><span>Status</span><div>Online</div><span>Registros no Hub</span><div>0 (0 vindos da prospecção)</div><span>Prospects na última busca</span><div>0</div><span>Lista BDR</span><div>0 contas</div><span>Armazenamento</span><div>Somente na memória desta aba. Exporte (CSV/XLSX) antes de fechar ou recarregar a página.</div><span>Mapas</span><div>OpenStreetMap via Leaflet, sem chave de API.</div></div></div>
                         </div>
                     </section>
                 </main>
@@ -1460,7 +1460,7 @@
             (function() {
                 'use strict';
                 // Backend 2.0 (Brasil + América Latina). Troque aqui se o Render der outra URL ao serviço.
-                const API_BASE = 'https://paim-ia-prospect-2-0-cld.onrender.com';
+                const API_BASE = (location.protocol === 'http:' || location.protocol === 'https:') ? location.origin : 'https://paim-ia-prospect-2-0-cld.onrender.com';
                 const apiUrl = path => API_BASE + path;
                 const $ = id => document.getElementById(id)
                   , norm = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -3787,6 +3787,7 @@ y&gt;
       var m = themeMap();
       var css = 'html,html[data-theme]{' + Object.keys(m).map(function (k) { return k + ':' + m[k] + ' !important'; }).join(';') + '}';
       html = html.replace('/*BSA_VARS*/', css);
+      html = html.split('https://paim-ia-prospect-2-0-cld.onrender.com').join(location.origin);
       frame.addEventListener('load', function () { ready = true; syncTheme(); if (loading) loading.style.display = 'none'; });
       frame.srcdoc = html;
     } catch (err) {
