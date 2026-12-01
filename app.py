@@ -380,13 +380,22 @@ CNAE_TO_SEGMENT = {
     '5210-9/99': 'Depósitos de mercadorias para terceiros, exceto armazéns gerais e guarda-móveis',
     '5211-7/01': 'Operador logístico', '5210-9/01': 'Operador logístico',
     '5250-8/04': 'Operador logístico',
-    '5211-7/02': 'Centro de distribuição', '5210-9/02': 'Centro de distribuição',
+    '5211-7/02': 'Self storage e guarda-móveis', '5210-9/02': 'Self storage e guarda-móveis',
     '4930-2/02': 'Transportadora',
     '1099-6/99': 'Alimentos',
     '1113-5/02': 'Bebidas',
     '3101-2/00': 'Moveleira',
     '2121-1/01': 'Farmacêutica',
     '4790-3/02': 'E-commerce',
+    '1112-7/00': 'Vinícola',
+    '1733-8/00': 'Embalagens', '2222-6/00': 'Embalagens',
+    '1721-4/00': 'Papel e celulose',
+    '4693-1/00': 'Atacadista',
+    '4711-3/02': 'Supermercado',
+    '4713-0/01': 'Varejo',
+    '4644-3/01': 'Saúde e hospitalar',
+    '2910-7/01': 'Automotiva',
+    '1610-2/01': 'Madeira e derivados',
 }
 
 

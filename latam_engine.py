@@ -140,6 +140,34 @@ SEGMENTS = {
     'siderurgia': (
         ['steel', 'iron', 'metal_mill', 'foundry'],
         ['siderurgica', 'acerias', 'aceros', 'hierro', 'laminados']),
+
+    'industria geral': (
+        ['industrial_company', 'commercial_industrial', 'manufactur', 'factory'],
+        ['industria', 'fabrica', 'manufactura', 'industrial']),
+    'varejo': (
+        ['department_store', 'home_improvement_store', 'building_supply_store', 'discount_store', 'appliance_store'],
+        ['tiendas por departamento', 'tienda por departamentos', 'home center', 'almacenes']),
+    'vinicola': (
+        ['winery', 'wine_wholesaler'],
+        ['vinicola', 'vitivinicola', 'bodega de vinos', 'vinos', 'viñedos', 'vinedos']),
+    'embalagens': (
+        ['packaging_contractors_and_service', 'b2b_rubber_and_plastics', 'plastic_manufacturer'],
+        ['envases', 'embalajes', 'empaques', 'packaging', 'cartones', 'corrugado']),
+    'automotiva': (
+        ['auto_manufacturers_and_distributors', 'motorcycle_manufacturer', 'trucks_and_industrial_vehicles'],
+        ['automotriz', 'ensambladora', 'terminal automotriz', 'autopartista', 'camiones']),
+    'cadeia fria': (
+        ['frozen_foods'],
+        ['frigorifico', 'camara frigorifica', 'cadena de frio', 'cold storage', 'frio logistico', 'refrigerados']),
+    'saude e hospitalar': (
+        ['pharmaceutical_products_wholesaler', 'hospital_equipment_and_supplies', 'b2b_medical_support_services', 'medical_supply'],
+        ['insumos medicos', 'insumos hospitalarios', 'distribuidora de medicamentos', 'drogueria mayorista', 'material medico quirurgico']),
+    'madeira e derivados': (
+        ['saw_mill', 'wood_and_pulp', 'lumber_store', 'woodworking_supply_store'],
+        ['maderera', 'aserradero', 'maderas', 'tableros', 'contrachapado']),
+    'self storage e guarda-moveis': (
+        ['self_storage_facility', 'storage_facility'],
+        ['self storage', 'autoalmacenaje', 'mini bodega', 'minibodega', 'trasteros', 'guardamuebles', 'guarda-moveis']),
 }
 
 
@@ -186,6 +214,18 @@ NAME_TERMS_INTL = {
                    'construcao'],
     'siderurgia': ['steel', 'stahlwerk', 'acier', 'acciaieria', 'staal', 'stalownia', 'siderurgia', 'iron'],
 }
+
+NAME_TERMS_INTL.update({
+    'industria geral': ['manufactur', 'factory', 'industrie', 'fabbrica', 'fabriek', 'fabryka', 'fabrica'],
+    'varejo': ['department store', 'warenhaus', 'grand magasin', 'grande magazzino', 'warenhuis', 'dom handlowy', 'retail'],
+    'vinicola': ['winery', 'weingut', 'domaine', 'cantina', 'wijnhuis', 'winnica', 'vinicola', 'adega'],
+    'embalagens': ['packaging', 'verpackung', 'emballage', 'imballaggi', 'verpakking', 'opakowania', 'embalagens'],
+    'automotiva': ['automotive', 'automobil', 'automobile', 'automotivo', 'car manufactur'],
+    'cadeia fria': ['cold storage', 'cold chain', 'kuhlhaus', 'kuhllager', 'entrepot frigorifique', 'magazzino frigorifero', 'koelhuis', 'chlodnia', 'frigorifico'],
+    'saude e hospitalar': ['medical supply', 'medizinbedarf', 'materiel medical', 'forniture mediche', 'medische hulpmiddelen', 'hospitalar'],
+    'madeira e derivados': ['sawmill', 'lumber', 'timber', 'sagewerk', 'scierie', 'segheria', 'zagen', 'tartak', 'madeireira', 'serraria'],
+    'self storage e guarda-moveis': ['self storage', 'self-storage', 'selfstorage', 'guarda-moveis', 'storage unit', 'lagerbox', 'garde-meuble'],
+})
 
 
 def segment_terms(segment: str, segment_es: str = '', segment_en: str = ''):
