@@ -325,6 +325,17 @@ def _nominatim(city, region, iso):
     return None
 
 
+def remember_geo(city: str, region: str, iso: str, lat: float, lon: float):
+    """Guarda no cache do servidor as coordenadas obtidas pelo navegador (proximas buscas nao precisam localizar de novo)."""
+    key = f'{iso}|{norm(region)}|{norm(city)}'
+    cache = _load_geo_cache()
+    cache[key] = [lat, lon, 'navegador']
+    try:
+        GEO_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
+    except Exception:
+        pass
+
+
 def geocode(city: str, region: str, iso: str):
     key = f'{iso}|{norm(region)}|{norm(city)}'
     cache = _load_geo_cache()
@@ -413,11 +424,19 @@ def name_of(rec):
 
 
 # ---------------------------------------------------------------- prospeccao
-def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_score=0, segment_en='', reader_factory=None):
+def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_score=0, segment_en='', reader_factory=None, lat=None, lon=None):
     iso = (iso or '').upper()
     if iso not in SUPPORTED:
         raise ValueError(f'País não suportado: {iso}. Disponíveis: {", ".join(sorted(SUPPORTED))}.')
-    lat, lon, display = geocode(city, region, iso)
+    if lat is not None and lon is not None:
+        # Coordenadas localizadas pelo navegador do usuario (quando os servicos gratuitos limitam o IP do servidor).
+        lat, lon = float(lat), float(lon)
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError('Coordenadas invalidas.')
+        display = 'coordenadas informadas pelo navegador'
+        remember_geo(city, region, iso, lat, lon)
+    else:
+        lat, lon, display = geocode(city, region, iso)
     bbox = bbox_around(lat, lon, km)
 
     if reader_factory is None:

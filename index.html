@@ -2551,6 +2551,17 @@
                     const ok = rows.filter(r => r.score >= p.min_score).sort((a, b) => b.score - a.score || a.distancia_km - b.distancia_km).slice(0, p.limit);
                     return { ok: true, osm: true, fonte: 'OpenStreetMap (Overpass)', country_iso: p.country_iso, rows: ok, center: { lat, lon }, radius_km: km, requested_km: p.km, scanned: els.length, matched: rows.length, rejected: rows.length - ok.length, capped: p.km > 50 }
                 }
+                // Localiza a cidade pelo navegador (Nominatim/OpenStreetMap, com o IP do usuario).
+                async function browserGeocode(p) {
+                    const iso = (p.country_iso || '').toLowerCase();
+                    const tries = [[p.city, p.uf, p.country], [p.city, p.country]];
+                    for (const parts of tries) {
+                        const q = parts.filter(Boolean).join(', ');
+                        const g = await getJSON(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=pt-BR&countrycodes=${iso}&q=${encodeURIComponent(q)}`, 25000);
+                        if (g && g[0]) return { lat: +g[0].lat, lon: +g[0].lon }
+                    }
+                    return null
+                }
                 async function prospect() {
                     const cfg = countryCfg('m')
                       , cnaeItem = CNAE_LIST.find(i => i.code === ($('mCnae')?.value || ''));
@@ -2595,7 +2606,7 @@
                             ciiu: cnaeItem?.ciiu || ''
                         };
                         const qs = new URLSearchParams(Object.assign({}, extra, base));
-                        const r = await fetchT(apiUrl('/api/prospect') + '?' + qs.toString(), 12 * 60 * 1000)
+                        let r = await fetchT(apiUrl('/api/prospect') + '?' + qs.toString(), 12 * 60 * 1000)
                           , text = await r.text();
                         let d;
                         try {
@@ -2608,6 +2619,24 @@
                                 throw Error(alive ? `O servidor começou a busca, mas a conexão caiu antes do resultado. O motor reiniciou, o que costuma ser falta de memória no plano gratuito (512 MB). Tente de novo com raio menor e limite menor (atual: ${p.km} km, limite ${p.limit}).` : 'O servidor caiu durante a busca e ainda não voltou. Aguarde 1 minuto e tente de novo com raio e limite menores.')
                             }
                             throw Error(r.ok ? `Resposta incompleta do servidor (${text.trim().length} caracteres recebidos). A conexão provavelmente caiu no meio do envio; tente com limite menor.` : `Erro HTTP ${r.status} do servidor. ` + (text.replace(/<[^>]+>/g, ' ').trim().slice(0, 160)))
+                        }
+                        // Os servicos gratuitos de localizacao de cidades costumam limitar o IP compartilhado do Render (HTTP 429).
+                        // Nesse caso o proprio navegador localiza a cidade (IP do usuario) e envia as coordenadas ao servidor.
+                        if ((!r.ok || !d || !d.ok) && p.country_iso !== 'BR' && !d?.busy && /N[aã]o foi poss[ií]vel localizar|\b429\b/i.test((d && d.error) || '')) {
+                            $('mStatus').innerHTML = 'O servidor não conseguiu localizar a cidade. Localizando pelo seu navegador…<div class="progress"><i style="width:40%"></i></div>';
+                            const g = await browserGeocode(p).catch(() => null);
+                            if (g) {
+                                qs.set('lat', String(g.lat));
+                                qs.set('lon', String(g.lon));
+                                $('mStatus').innerHTML = `Cidade localizada. Consultando Overture Maps em ${p.km} km…<div class="progress"><i style="width:50%"></i></div>`;
+                                r = await fetchT(apiUrl('/api/prospect') + '?' + qs.toString(), 12 * 60 * 1000);
+                                text = await r.text();
+                                try {
+                                    d = JSON.parse(text)
+                                } catch (_) {
+                                    throw Error('Resposta incompleta do servidor ao repetir a busca com as coordenadas do navegador. Tente com raio ou limite menor.')
+                                }
+                            }
                         }
                         if ((!r.ok || !d || !d.ok) && p.country_iso !== 'BR' && /n[aã]o suportad|not supported|unsupported|Munic[ií]pio n[aã]o configurado/i.test((d && d.error) || ''))
                             d = await osmProspect(p);

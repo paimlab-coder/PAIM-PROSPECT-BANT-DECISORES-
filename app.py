@@ -533,6 +533,9 @@ def prospect_api():
         km = max(5, min(MAX_KM, int(payload.get('km', 20))))
         limit = max(1, min(MAX_LIMIT, int(payload.get('limit', 50))))
         min_score = max(0, min(100, int(payload.get('min_score', 0))))
+        lat = lon = None
+        if str(payload.get('lat', '')).strip() and str(payload.get('lon', '')).strip():
+            lat, lon = float(payload['lat']), float(payload['lon'])
 
         if not city or not uf or not segment:
             return jsonify({
@@ -543,7 +546,7 @@ def prospect_api():
         if iso == 'BR':
             task = (engine.prospect, (city, uf, segment, km, limit, min_score))
         elif iso in latam.SUPPORTED:
-            task = (latam.prospect, (iso, region, city, segment, segment_es, km, limit, min_score, segment_en))
+            task = (latam.prospect, (iso, region, city, segment, segment_es, km, limit, min_score, segment_en, None, lat, lon))
         else:
             return jsonify({'ok': False, 'error': f'País não suportado: {iso}.'}), 400
 
