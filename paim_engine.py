@@ -377,37 +377,27 @@ MUNICIPIOS_URL='https://raw.githubusercontent.com/kelvins/Municipios-Brasileiros
 MUNICIPIOS_CSV=TARGET/'municipios_brasil.csv'
 UF_BY_CODE={11:'RO',12:'AC',13:'AM',14:'RR',15:'PA',16:'AP',17:'TO',21:'MA',22:'PI',23:'CE',24:'RN',25:'PB',26:'PE',27:'AL',28:'SE',29:'BA',31:'MG',32:'ES',33:'RJ',35:'SP',41:'PR',42:'SC',43:'RS',50:'MS',51:'MT',52:'GO',53:'DF'}
 RULES={
-'Operador logístico':{'cat': ['logistics', 'warehouse', 'freight', 'shipping', 'distribution_center', 'trucking', 'courier', 'moving_company', 'distribution_services', 'freight_forwarding_agency'], 'name': ['logistic', 'logística', 'transportes', 'transportadora', 'cargas', 'frete', 'armazém', 'armazenagem', 'distribuição', 'cargo'], 'neg': ['automotive_repair', 'travel_service', 'tour_operator', 'gas_station', 'bus_station', 'taxi', 'car_rental', 'motorcycle']},
-'Centro de distribuição':{'cat': ['warehouse', 'distribution_center', 'storage', 'distribution_services', 'warehouses'], 'name': ['centro de distribuição', 'distribution center', 'armazém', 'depósito'], 'neg': ['shop', 'supermarket']},
-'Transportadora':{'cat': ['trucking', 'freight', 'logistics', 'transportation_service', 'shipping'], 'name': ['transportadora', 'transportes', 'cargas', 'frete'], 'neg': ['travel_service', 'tour_operator', 'taxi', 'bus_station', 'automotive_repair']},
-'Metalúrgica':{'cat': ['metalworking', 'steel', 'foundry', 'manufacturer', 'metal_fabricator', 'steel_fabricators', 'metals', 'metal_supplier', 'casting_molding_and_machining', 'machine_shop'], 'name': ['metalúrgica', 'siderúrgica', 'aço', 'metal', 'tubos', 'perfis', 'usinagem', 'caldeiraria'], 'neg': ['jewelry', 'scrap']},
-'Alimentos':{'cat': ['food_manufacturer', 'food_processing', 'meat', 'dairy', 'b2b_food_products', 'food_beverage_service_distribution', 'food_and_beverage_exporter'], 'name': ['alimentos', 'frigorífico', 'laticínio', 'massas'], 'neg': ['restaurant', 'cafe', 'bar']},
-'Bebidas':{'cat': ['beverage_manufacturer', 'brewery', 'winery', 'bottled_water_company', 'distillery', 'beverage_supplier'], 'name': ['bebidas', 'cervejaria', 'vinícola', 'engarrafadora'], 'neg': ['bar', 'liquor_store']},
-'Eletrodomésticos':{'cat': ['appliance_store', 'electronics_store', 'manufacturer', 'appliance_manufacturer'], 'name': ['eletrodomésticos', 'eletro'], 'neg': ['repair']},
-'Autopeças':{'cat': ['auto_parts_store', 'automotive_supplier', 'automotive_parts_and_accessories', 'b2b_tires'], 'name': ['autopeças', 'auto peças'], 'neg': ['automotive_repair', 'car_wash']},
-'Moveleira':{'cat': ['furniture_manufacturer', 'furniture_store', 'carpenter', 'furniture_manufacturers', 'furniture_wholesalers', 'mattress_manufacturing'], 'name': ['móveis', 'moveleira', 'marcenaria'], 'neg': []},
-'Farmacêutica':{'cat': ['pharmaceutical_company', 'pharmaceutical_manufacturer', 'pharmaceutical_companies', 'pharmaceutical_products_wholesaler'], 'name': ['farmacêutica', 'pharma', 'medicamentos'], 'neg': ['pharmacy']},
-'Atacadista':{'cat': ['wholesaler', 'wholesale_store', 'wholesale_grocer'], 'name': ['atacadista', 'atacado', 'distribuidora'], 'neg': ['supermarket']},
-'Supermercado':{'cat': ['supermarket', 'hypermarket'], 'name': ['supermercado', 'hipermercado'], 'neg': []},
-'E-commerce':{'cat': ['ecommerce', 'online_store', 'e_commerce_service', 'online_shop'], 'name': ['e-commerce', 'ecommerce', 'marketplace'], 'neg': []},
-'Agronegócio':{'cat': ['agricultural_service', 'agricultural_supplier', 'agricultural_cooperatives', 'grain_elevators', 'b2b_agriculture_and_food'], 'name': ['agronegócio', 'agro', 'sementes', 'cooperativa', 'grãos', 'graos'], 'neg': ['farm']},
-'Fertilizantes':{'cat': ['fertilizer_supplier', 'chemical_manufacturer', 'fertilizer_store', 'chemical_plant'], 'name': ['fertilizantes', 'adubo', 'agroquímica', 'defensivos', 'agroquímicos', 'agroquimicos', 'insumos agrícolas'], 'neg': []},
-'Papel e celulose':{'cat': ['paper_mill', 'pulp_mill', 'paper_manufacturer', 'wood_and_pulp'], 'name': ['papel', 'celulose'], 'neg': ['stationery']},
-'Plásticos':{'cat': ['plastic_manufacturer', 'polymer_manufacturer', 'plastic_company', 'plastic_fabrication_company', 'plastic_injection_molding_workshop', 'b2b_rubber_and_plastics'], 'name': ['plásticos', 'polímeros'], 'neg': []},
-'Química':{'cat': ['chemical_manufacturer', 'chemical_company', 'chemical_plant'], 'name': ['química', 'químicos'], 'neg': ['pharmacy']},
-'Têxtil':{'cat': ['textile_manufacturer', 'textile_mill', 'b2b_textiles', 'weaving_mill', 'cotton_mill'], 'name': ['têxtil', 'tecelagem'], 'neg': ['clothing_store']},
-'Construção':{'cat': ['construction_company', 'building_materials_supplier', 'construction_services', 'cement_supplier'], 'name': ['construtora', 'construção', 'engenharia'], 'neg': ['hardware_store']},
-'Siderurgia':{'cat': ['steel_manufacturer', 'iron_and_steel_industry'], 'name': ['siderúrgica', 'aço', 'steel', 'aços', 'laminados'], 'neg': []},
-'Depósitos de mercadorias para terceiros, exceto armazéns gerais e guarda-móveis':{'cat': ['warehouses', 'b2b_storage_and_warehouses', 'warehouse_rental_services_and_yards', 'warehouse', 'storage_facility'], 'name': ['depósito', 'deposito', 'armazém', 'armazem', 'armazenagem', 'armazéns', 'storage'], 'neg': ['self_storage', 'supermarket', 'restaurant', 'gas_station', 'pharmacy', 'shop', 'guarda-móveis', 'guarda moveis', 'guarda-moveis']},
-'Indústria geral':{'cat': ['industrial_company', 'commercial_industrial', 'manufactur', 'factory'], 'name': ['indústria', 'industria', 'fábrica', 'fabrica', 'industrial'], 'neg': ['restaurant', 'school', 'university', 'church', 'hotel', 'real_estate']},
-'Varejo':{'cat': ['department_store', 'home_improvement_store', 'building_supply_store', 'discount_store', 'appliance_store', 'furniture_store'], 'name': ['lojas', 'magazine', 'home center', 'departamentos'], 'neg': ['restaurant', 'gas_station']},
-'Vinícola':{'cat': ['winery', 'wine_wholesaler'], 'name': ['vinícola', 'vinicola', 'vinhos', 'vinho', 'adega'], 'neg': ['wine_bar', 'restaurant', 'bar', 'cafe', 'liquor_store']},
-'Embalagens':{'cat': ['packaging_contractors_and_service', 'b2b_rubber_and_plastics', 'plastic_manufacturer'], 'name': ['embalagens', 'embalagem', 'packaging', 'papelão ondulado'], 'neg': ['shipping_center', 'courier', 'post_office', 'restaurant']},
-'Automotiva':{'cat': ['auto_manufacturers_and_distributors', 'motorcycle_manufacturer', 'trucks_and_industrial_vehicles'], 'name': ['montadora', 'automotiva', 'automotivo', 'sistemista', 'caminhões'], 'neg': ['automotive_repair', 'car_wash', 'car_dealer', 'automotive_dealer', 'automotive_services_and_repair']},
-'Cadeia fria':{'cat': ['frozen_foods'], 'name': ['frigorífico', 'frigorifico', 'câmara fria', 'camara fria', 'cold storage', 'cold chain', 'cadeia fria', 'frigorificad'], 'neg': ['restaurant', 'ice_cream', 'cafe', 'bar', 'appliance_repair', 'hvac']},
-'Saúde e hospitalar':{'cat': ['pharmaceutical_products_wholesaler', 'hospital_equipment_and_supplies', 'b2b_medical_support_services', 'medical_supply'], 'name': ['hospitalar', 'hospitalares', 'medicamentos', 'material médico', 'material medico'], 'neg': ['pharmacy', 'drugstore', 'dentist', 'doctor', 'medical_center']},
-'Madeira e derivados':{'cat': ['saw_mill', 'wood_and_pulp', 'lumber_store', 'woodworking_supply_store'], 'name': ['madeireira', 'madeiras', 'serraria', 'compensados', 'mdf', 'painéis de madeira'], 'neg': ['restaurant', 'hotel', 'furniture_store']},
-'Self storage e guarda-móveis':{'cat': ['self_storage_facility', 'storage_facility'], 'name': ['self storage', 'guarda-móveis', 'guarda moveis', 'guarda-moveis', 'minidepósito', 'minideposito', 'mini depósito'], 'neg': ['luggage_storage']}}
+'Operador logístico':{'cat':['logistics','warehouse','freight','shipping','distribution_center','trucking','courier','moving_company'],'name':['logistic','logística','transportes','transportadora','cargas','frete','armazém','armazenagem','distribuição','cargo'],'neg':['automotive_repair','travel_service','tour_operator','gas_station','bus_station','taxi','car_rental','motorcycle']},
+'Centro de distribuição':{'cat':['warehouse','distribution_center','storage'],'name':['centro de distribuição','distribution center','armazém','depósito'],'neg':['shop','supermarket']},
+'Transportadora':{'cat':['trucking','freight','logistics','transportation_service','shipping'],'name':['transportadora','transportes','cargas','frete'],'neg':['travel_service','tour_operator','taxi','bus_station','automotive_repair']},
+'Metalúrgica':{'cat':['metalworking','steel','foundry','manufacturer'],'name':['metalúrgica','siderúrgica','aço','metal'],'neg':['jewelry','scrap']},
+'Alimentos':{'cat':['food_manufacturer','food_processing','meat','dairy'],'name':['alimentos','frigorífico','laticínio','massas'],'neg':['restaurant','cafe','bar']},
+'Bebidas':{'cat':['beverage_manufacturer','brewery','winery'],'name':['bebidas','cervejaria','vinícola','engarrafadora'],'neg':['bar','liquor_store']},
+'Eletrodomésticos':{'cat':['appliance_store','electronics_store','manufacturer'],'name':['eletrodomésticos','eletro'],'neg':['repair']},
+'Autopeças':{'cat':['auto_parts_store','automotive_supplier'],'name':['autopeças','auto peças'],'neg':['automotive_repair','car_wash']},
+'Moveleira':{'cat':['furniture_manufacturer','furniture_store','carpenter'],'name':['móveis','moveleira','marcenaria'],'neg':[]},
+'Farmacêutica':{'cat':['pharmaceutical_company','pharmaceutical_manufacturer'],'name':['farmacêutica','pharma','medicamentos'],'neg':['pharmacy']},
+'Atacadista':{'cat':['wholesaler','wholesale_store'],'name':['atacadista','atacado','distribuidora'],'neg':['supermarket']},
+'Supermercado':{'cat':['supermarket','hypermarket'],'name':['supermercado','hipermercado'],'neg':[]},
+'E-commerce':{'cat':['ecommerce','online_store'],'name':['e-commerce','ecommerce','marketplace'],'neg':[]},
+'Agronegócio':{'cat':['agricultural_service','agricultural_supplier'],'name':['agronegócio','agro','sementes'],'neg':['farm']},
+'Fertilizantes':{'cat':['fertilizer_supplier','chemical_manufacturer'],'name':['fertilizantes','adubo','agroquímica'],'neg':[]},
+'Papel e celulose':{'cat':['paper_mill','pulp_mill','paper_manufacturer'],'name':['papel','celulose'],'neg':['stationery']},
+'Plásticos':{'cat':['plastic_manufacturer','polymer_manufacturer'],'name':['plásticos','polímeros'],'neg':[]},
+'Química':{'cat':['chemical_manufacturer','chemical_company'],'name':['química','químicos'],'neg':['pharmacy']},
+'Têxtil':{'cat':['textile_manufacturer','textile_mill'],'name':['têxtil','tecelagem'],'neg':['clothing_store']},
+'Construção':{'cat':['construction_company','building_materials_supplier'],'name':['construtora','construção','engenharia'],'neg':['hardware_store']},
+'Siderurgia':{'cat':['steel_manufacturer','iron_and_steel_industry'],'name':['siderúrgica','aço','steel'],'neg':[]}}
 
 def _download_municipalities():
  TARGET.mkdir(parents=True,exist_ok=True)
@@ -486,24 +476,10 @@ def _tile_specs(lat,lon,radius_km,tile_radius=35):
  return out
 def props(f):
  p=f.get('properties') or {};names=p.get('names') or {};tax=p.get('taxonomy') or {};return p,names.get('primary') or '',str(tax.get('primary') or p.get('basic_category') or '')
-def _fold(x):
- import unicodedata
- return ''.join(c for c in unicodedata.normalize('NFD',str(x or '')) if unicodedata.category(c)!='Mn').lower()
-def _stem(s):
- out=[]
- for tok in re.split(r'([_\s]+)',str(s or '')):
-  if tok.endswith('ies') and len(tok)>4:tok=tok[:-3]+'y'
-  elif tok.endswith('s') and not tok.endswith('ss') and len(tok)>3:tok=tok[:-1]
-  out.append(tok)
- return ''.join(out)
-def _neg_hit(term,base):
- t=_fold(term)
- if len(t)<=4 and t.isalpha():return re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z])',base) is not None
- return t in base
 def classify(f,segment):
- p,name,cat=props(f);rule=RULES.get(segment,{'cat':[],'name':[_fold(segment)],'neg':[]});base=_fold(name+' '+cat+' '+text(p.get('taxonomy')))
- if any(_neg_hit(x,base) for x in rule['neg']):return False,0
- cat_hit=sum(1 for x in rule['cat'] if _stem(_fold(x)) in _stem(_fold(cat)));name_hit=sum(1 for x in rule['name'] if _fold(x) in _fold(name));score=cat_hit*60+name_hit*45
+ p,name,cat=props(f);rule=RULES.get(segment,{'cat':[],'name':[segment.lower()],'neg':[]});base=(name+' '+cat+' '+text(p.get('taxonomy'))).lower()
+ if any(x in base for x in rule['neg']):return False,0
+ cat_hit=sum(1 for x in rule['cat'] if x in cat.lower());name_hit=sum(1 for x in rule['name'] if x in name.lower());score=cat_hit*60+name_hit*45
  return score>=45,score
 def normalize(f,segment,uf):
  p,name,cat=props(f);addr=(p.get('addresses') or [{}])[0] or {};co=(f.get('geometry') or {}).get('coordinates') or [None,None];phones=p.get('phones') or [];emails=p.get('emails') or [];sites=p.get('websites') or []

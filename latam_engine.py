@@ -140,34 +140,6 @@ SEGMENTS = {
     'siderurgia': (
         ['steel', 'iron', 'metal_mill', 'foundry'],
         ['siderurgica', 'acerias', 'aceros', 'hierro', 'laminados']),
-
-    'industria geral': (
-        ['industrial_company', 'commercial_industrial', 'manufactur', 'factory'],
-        ['industria', 'fabrica', 'manufactura', 'industrial']),
-    'varejo': (
-        ['department_store', 'home_improvement_store', 'building_supply_store', 'discount_store', 'appliance_store'],
-        ['tiendas por departamento', 'tienda por departamentos', 'home center', 'almacenes']),
-    'vinicola': (
-        ['winery', 'wine_wholesaler'],
-        ['vinicola', 'vitivinicola', 'bodega de vinos', 'vinos', 'viñedos', 'vinedos']),
-    'embalagens': (
-        ['packaging_contractors_and_service', 'b2b_rubber_and_plastics', 'plastic_manufacturer'],
-        ['envases', 'embalajes', 'empaques', 'packaging', 'cartones', 'corrugado']),
-    'automotiva': (
-        ['auto_manufacturers_and_distributors', 'motorcycle_manufacturer', 'trucks_and_industrial_vehicles'],
-        ['automotriz', 'ensambladora', 'terminal automotriz', 'autopartista', 'camiones']),
-    'cadeia fria': (
-        ['frozen_foods'],
-        ['frigorifico', 'camara frigorifica', 'cadena de frio', 'cold storage', 'frio logistico', 'refrigerados']),
-    'saude e hospitalar': (
-        ['pharmaceutical_products_wholesaler', 'hospital_equipment_and_supplies', 'b2b_medical_support_services', 'medical_supply'],
-        ['insumos medicos', 'insumos hospitalarios', 'distribuidora de medicamentos', 'drogueria mayorista', 'material medico quirurgico']),
-    'madeira e derivados': (
-        ['saw_mill', 'wood_and_pulp', 'lumber_store', 'woodworking_supply_store'],
-        ['maderera', 'aserradero', 'maderas', 'tableros', 'contrachapado']),
-    'self storage e guarda-moveis': (
-        ['self_storage_facility', 'storage_facility'],
-        ['self storage', 'autoalmacenaje', 'mini bodega', 'minibodega', 'trasteros', 'guardamuebles', 'guarda-moveis']),
 }
 
 
@@ -214,18 +186,6 @@ NAME_TERMS_INTL = {
                    'construcao'],
     'siderurgia': ['steel', 'stahlwerk', 'acier', 'acciaieria', 'staal', 'stalownia', 'siderurgia', 'iron'],
 }
-
-NAME_TERMS_INTL.update({
-    'industria geral': ['manufactur', 'factory', 'industrie', 'fabbrica', 'fabriek', 'fabryka', 'fabrica'],
-    'varejo': ['department store', 'warenhaus', 'grand magasin', 'grande magazzino', 'warenhuis', 'dom handlowy', 'retail'],
-    'vinicola': ['winery', 'weingut', 'domaine', 'cantina', 'wijnhuis', 'winnica', 'vinicola', 'adega'],
-    'embalagens': ['packaging', 'verpackung', 'emballage', 'imballaggi', 'verpakking', 'opakowania', 'embalagens'],
-    'automotiva': ['automotive', 'automobil', 'automobile', 'automotivo', 'car manufactur'],
-    'cadeia fria': ['cold storage', 'cold chain', 'kuhlhaus', 'kuhllager', 'entrepot frigorifique', 'magazzino frigorifero', 'koelhuis', 'chlodnia', 'frigorifico'],
-    'saude e hospitalar': ['medical supply', 'medizinbedarf', 'materiel medical', 'forniture mediche', 'medische hulpmiddelen', 'hospitalar'],
-    'madeira e derivados': ['sawmill', 'lumber', 'timber', 'sagewerk', 'scierie', 'segheria', 'zagen', 'tartak', 'madeireira', 'serraria'],
-    'self storage e guarda-moveis': ['self storage', 'self-storage', 'selfstorage', 'guarda-moveis', 'storage unit', 'lagerbox', 'garde-meuble'],
-})
 
 
 def segment_terms(segment: str, segment_es: str = '', segment_en: str = ''):
@@ -325,17 +285,6 @@ def _nominatim(city, region, iso):
     return None
 
 
-def remember_geo(city: str, region: str, iso: str, lat: float, lon: float):
-    """Guarda no cache do servidor as coordenadas obtidas pelo navegador (proximas buscas nao precisam localizar de novo)."""
-    key = f'{iso}|{norm(region)}|{norm(city)}'
-    cache = _load_geo_cache()
-    cache[key] = [lat, lon, 'navegador']
-    try:
-        GEO_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
-    except Exception:
-        pass
-
-
 def geocode(city: str, region: str, iso: str):
     key = f'{iso}|{norm(region)}|{norm(city)}'
     cache = _load_geo_cache()
@@ -360,122 +309,6 @@ def geocode(city: str, region: str, iso: str):
             return hit
         errors.append(f'{name}: sem resultado')
     raise LookupError(f'Não foi possível localizar {city} / {region} ({iso}). Detalhes: ' + ' | '.join(errors))
-
-
-# ---------------------------------------------------------------- acesso ao Overture (catalogo STAC) com repeticao
-def _stem(s: str) -> str:
-    """Singulariza cada token (warehouses -> warehouse, companies -> company): a taxonomia nova do Overture
-    trocou muitos nomes de plural para singular, entao casamos pelas duas formas."""
-    out = []
-    for tok in re.split(r'([_\s]+)', str(s or '')):
-        if tok.endswith('ies') and len(tok) > 4:
-            tok = tok[:-3] + 'y'
-        elif tok.endswith('s') and not tok.endswith('ss') and len(tok) > 3:
-            tok = tok[:-1]
-        out.append(tok)
-    return ''.join(out)
-
-
-def _urlopen_retry(url, *args, **kwargs):
-    """urlopen com User-Agent identificado e repeticao em HTTP 429/5xx. O catalogo STAC do Overture
-    recusava (HTTP 429) o IP compartilhado do Render na primeira tentativa."""
-    import urllib.error
-    req = url if isinstance(url, urllib.request.Request) else urllib.request.Request(url)
-    if not req.has_header('User-agent'):
-        req.add_header('User-Agent', NOMINATIM_UA)
-    delay = 1.5
-    for attempt in range(5):
-        try:
-            return urllib.request.urlopen(req, *args, **kwargs)
-        except urllib.error.HTTPError as exc:
-            if exc.code in (429, 500, 502, 503, 504) and attempt < 4:
-                time.sleep(delay)
-                delay *= 2
-                continue
-            raise
-        except urllib.error.URLError:
-            if attempt < 4:
-                time.sleep(delay)
-                delay *= 2
-                continue
-            raise
-
-
-OVERTURE_DEFAULT_RELEASE = '2026-11-18.0'  # ultima conhecida; o Overture mantem so ~2 meses de releases publicas
-_release_cache = {'v': None, 't': 0.0}
-
-
-def overture_release(core=None):
-    """Release do Overture sem passar pelo catalogo STAC: 1) env OVERTURE_RELEASE; 2) listagem anonima do
-    bucket S3 (host diferente do STAC); 3) release padrao conhecida."""
-    env = os.environ.get('OVERTURE_RELEASE')
-    if env:
-        return env
-    if _release_cache['v'] and time.time() - _release_cache['t'] < 6 * 3600:
-        return _release_cache['v']
-    found = None
-    try:
-        import urllib.request, xml.etree.ElementTree as ET
-        url = 'https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/&delimiter=/'
-        req = urllib.request.Request(url, headers={'User-Agent': NOMINATIM_UA})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            root = ET.fromstring(r.read())
-        ns = {'s': root.tag.split('}')[0].strip('{')}
-        names = [e.text.split('/')[1] for e in root.findall('.//s:CommonPrefixes/s:Prefix', ns)
-                 if e.text and re.match(r'release/\d{4}-\d{2}-\d{2}\.\d+/', e.text)]
-        if names:
-            found = sorted(names)[-1]
-    except Exception:
-        found = None
-    _release_cache['v'] = found or OVERTURE_DEFAULT_RELEASE
-    _release_cache['t'] = time.time()
-    return _release_cache['v']
-
-
-READ_COLUMNS = ('id', 'names', 'categories', 'basic_category', 'taxonomy', 'confidence',
-                'websites', 'emails', 'phones', 'addresses', 'bbox')  # sem geometry/sources: bem menos memoria
-
-
-def s3_reader(release, bbox, source=None, filesystem=None):
-    """Leitura direta do Parquet do Overture com consumo baixo de memoria (plano gratuito = 512 MB):
-    so as colunas necessarias, sem leitura antecipada agressiva e sem threads extras.
-    A versao padrao da biblioteca usa 4 arquivos x 16 lotes em paralelo e derrubava o servidor."""
-    import pyarrow.dataset as ds
-    import pyarrow.compute as pc
-    import pyarrow.fs as pafs
-    xmin, ymin, xmax, ymax = bbox
-    if source is None:
-        source = f'overturemaps-us-west-2/release/{release}/theme=places/type=place/'
-    if filesystem is None:
-        filesystem = pafs.S3FileSystem(anonymous=True, region='us-west-2', connect_timeout=20, request_timeout=60)
-    dataset = ds.dataset(source, filesystem=filesystem)
-    cols = [c for c in READ_COLUMNS if c in dataset.schema.names]
-    flt = ((pc.field('bbox', 'xmin') < xmax) & (pc.field('bbox', 'xmax') > xmin)
-           & (pc.field('bbox', 'ymin') < ymax) & (pc.field('bbox', 'ymax') > ymin))
-    scanner = dataset.scanner(columns=cols, filter=flt, use_threads=False, batch_size=4096,
-                              batch_readahead=1, fragment_readahead=1)
-    return scanner.to_reader()
-
-
-MAX_RSS_MB = int(os.environ.get('LATAM_MAX_RSS_MB', '400'))
-
-
-def _rss_mb():
-    try:
-        with open('/proc/self/status') as f:
-            for line in f:
-                if line.startswith('VmRSS:'):
-                    return int(line.split()[1]) // 1024
-    except Exception:
-        pass
-    return 0
-
-
-def _patch_overture_http(core):
-    if getattr(core, '_paim_http_patched', False):
-        return
-    core.urlopen = _urlopen_retry
-    core._paim_http_patched = True
 
 
 # ---------------------------------------------------------------- utilidades
@@ -540,39 +373,21 @@ def name_of(rec):
 
 
 # ---------------------------------------------------------------- prospeccao
-def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_score=0, segment_en='', reader_factory=None, lat=None, lon=None):
+def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_score=0, segment_en='', reader_factory=None):
     iso = (iso or '').upper()
     if iso not in SUPPORTED:
         raise ValueError(f'País não suportado: {iso}. Disponíveis: {", ".join(sorted(SUPPORTED))}.')
-    if lat is not None and lon is not None:
-        # Coordenadas localizadas pelo navegador do usuario (quando os servicos gratuitos limitam o IP do servidor).
-        lat, lon = float(lat), float(lon)
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            raise ValueError('Coordenadas invalidas.')
-        display = 'coordenadas informadas pelo navegador'
-        remember_geo(city, region, iso, lat, lon)
-    else:
-        lat, lon, display = geocode(city, region, iso)
+    lat, lon, display = geocode(city, region, iso)
     bbox = bbox_around(lat, lon, km)
 
     if reader_factory is None:
         from overturemaps import core
-        _patch_overture_http(core)
 
         def reader_factory(b):
-            release = overture_release(core)
-            erros = []
-            # 1) leitura direta no S3 (nao depende do catalogo STAC, que recusa o IP do Render com HTTP 429)
             try:
-                return s3_reader(release, b)
-            except Exception as exc:
-                erros.append(f'S3 direto: {type(exc).__name__}: {exc}')
-            # 2) com o catalogo STAC (mais rapido quando responde)
-            try:
-                return core.record_batch_reader('place', bbox=b, release=release, stac=True)
-            except Exception as exc:
-                erros.append(f'STAC: {type(exc).__name__}: {exc}')
-            raise RuntimeError('Overture Maps indisponivel agora (release ' + str(release) + '): ' + ' | '.join(erros))
+                return core.record_batch_reader('place', bbox=b, stac=True)
+            except Exception:
+                return core.record_batch_reader('place', bbox=b)
 
     reader = reader_factory(bbox)
     cat_terms, name_terms = segment_terms(segment, segment_es, segment_en)
@@ -581,9 +396,6 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
     rows = []
 
     for batch in reader:
-        if MAX_RSS_MB and _rss_mb() > MAX_RSS_MB:
-            truncated = True  # protege o plano gratuito (512 MB): devolve o que ja foi lido em vez de cair
-            break
         # So as colunas usadas: reduz bastante a memoria no plano gratuito (512 MB).
         cols = [c for c in WANTED_COLUMNS if c in batch.schema.names]
         if cols:
@@ -608,9 +420,8 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
                 continue
             empresa = name_of(rec)
             cats = text_of_categories(rec)
-            cats_s = _stem(cats)
             nm = norm(empresa)
-            hit_cat = any(_stem(t) in cats_s for t in cat_terms)
+            hit_cat = any(t in cats for t in cat_terms)
             hit_name = any(t in nm for t in name_terms)
             if not empresa or not (hit_cat or hit_name):
                 rejected += 1

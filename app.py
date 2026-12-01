@@ -343,9 +343,6 @@ def _run_search(fn, args, label):
     app.logger.info('prospect INICIO %s | rss=%s MB', label, rss_mb())
     try:
         return fn(*args)
-    except Exception:
-        app.logger.exception('prospect ERRO %s', label)
-        raise
     finally:
         app.logger.info('prospect FIM %s | %.1fs | rss=%s MB', label, time.time() - started, rss_mb())
         _search_lock.release()
@@ -383,22 +380,13 @@ CNAE_TO_SEGMENT = {
     '5210-9/99': 'Depósitos de mercadorias para terceiros, exceto armazéns gerais e guarda-móveis',
     '5211-7/01': 'Operador logístico', '5210-9/01': 'Operador logístico',
     '5250-8/04': 'Operador logístico',
-    '5211-7/02': 'Self storage e guarda-móveis', '5210-9/02': 'Self storage e guarda-móveis',
+    '5211-7/02': 'Centro de distribuição', '5210-9/02': 'Centro de distribuição',
     '4930-2/02': 'Transportadora',
     '1099-6/99': 'Alimentos',
     '1113-5/02': 'Bebidas',
     '3101-2/00': 'Moveleira',
     '2121-1/01': 'Farmacêutica',
     '4790-3/02': 'E-commerce',
-    '1112-7/00': 'Vinícola',
-    '1733-8/00': 'Embalagens', '2222-6/00': 'Embalagens',
-    '1721-4/00': 'Papel e celulose',
-    '4693-1/00': 'Atacadista',
-    '4711-3/02': 'Supermercado',
-    '4713-0/01': 'Varejo',
-    '4644-3/01': 'Saúde e hospitalar',
-    '2910-7/01': 'Automotiva',
-    '1610-2/01': 'Madeira e derivados',
 }
 
 
@@ -536,9 +524,6 @@ def prospect_api():
         km = max(5, min(MAX_KM, int(payload.get('km', 20))))
         limit = max(1, min(MAX_LIMIT, int(payload.get('limit', 50))))
         min_score = max(0, min(100, int(payload.get('min_score', 0))))
-        lat = lon = None
-        if str(payload.get('lat', '')).strip() and str(payload.get('lon', '')).strip():
-            lat, lon = float(payload['lat']), float(payload['lon'])
 
         if not city or not uf or not segment:
             return jsonify({
@@ -549,7 +534,7 @@ def prospect_api():
         if iso == 'BR':
             task = (engine.prospect, (city, uf, segment, km, limit, min_score))
         elif iso in latam.SUPPORTED:
-            task = (latam.prospect, (iso, region, city, segment, segment_es, km, limit, min_score, segment_en, None, lat, lon))
+            task = (latam.prospect, (iso, region, city, segment, segment_es, km, limit, min_score, segment_en))
         else:
             return jsonify({'ok': False, 'error': f'País não suportado: {iso}.'}), 400
 
