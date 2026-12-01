@@ -362,6 +362,52 @@ def geocode(city: str, region: str, iso: str):
     raise LookupError(f'Não foi possível localizar {city} / {region} ({iso}). Detalhes: ' + ' | '.join(errors))
 
 
+# ---------------------------------------------------------------- acesso ao Overture (catalogo STAC) com repeticao
+def _stem(s: str) -> str:
+    """Singulariza cada token (warehouses -> warehouse, companies -> company): a taxonomia nova do Overture
+    trocou muitos nomes de plural para singular, entao casamos pelas duas formas."""
+    out = []
+    for tok in re.split(r'([_\s]+)', str(s or '')):
+        if tok.endswith('ies') and len(tok) > 4:
+            tok = tok[:-3] + 'y'
+        elif tok.endswith('s') and not tok.endswith('ss') and len(tok) > 3:
+            tok = tok[:-1]
+        out.append(tok)
+    return ''.join(out)
+
+
+def _urlopen_retry(url, *args, **kwargs):
+    """urlopen com User-Agent identificado e repeticao em HTTP 429/5xx. O catalogo STAC do Overture
+    recusava (HTTP 429) o IP compartilhado do Render na primeira tentativa."""
+    import urllib.error
+    req = url if isinstance(url, urllib.request.Request) else urllib.request.Request(url)
+    if not req.has_header('User-agent'):
+        req.add_header('User-Agent', NOMINATIM_UA)
+    delay = 1.5
+    for attempt in range(5):
+        try:
+            return urllib.request.urlopen(req, *args, **kwargs)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 500, 502, 503, 504) and attempt < 4:
+                time.sleep(delay)
+                delay *= 2
+                continue
+            raise
+        except urllib.error.URLError:
+            if attempt < 4:
+                time.sleep(delay)
+                delay *= 2
+                continue
+            raise
+
+
+def _patch_overture_http(core):
+    if getattr(core, '_paim_http_patched', False):
+        return
+    core.urlopen = _urlopen_retry
+    core._paim_http_patched = True
+
+
 # ---------------------------------------------------------------- utilidades
 def haversine_km(lat1, lon1, lat2, lon2):
     r = 6371.0
@@ -441,12 +487,17 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
 
     if reader_factory is None:
         from overturemaps import core
+        _patch_overture_http(core)
+        release = os.environ.get('OVERTURE_RELEASE') or None  # opcional: fixa a release e evita consultar o catalogo
 
         def reader_factory(b):
             try:
-                return core.record_batch_reader('place', bbox=b, stac=True)
-            except Exception:
-                return core.record_batch_reader('place', bbox=b)
+                return core.record_batch_reader('place', bbox=b, release=release, stac=True)
+            except Exception as exc1:
+                try:
+                    return core.record_batch_reader('place', bbox=b, release=release)
+                except Exception as exc2:
+                    raise RuntimeError(f'Overture Maps indisponivel agora (catalogo/dados): {type(exc2).__name__}: {exc2}') from exc1
 
     reader = reader_factory(bbox)
     cat_terms, name_terms = segment_terms(segment, segment_es, segment_en)
@@ -479,8 +530,9 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
                 continue
             empresa = name_of(rec)
             cats = text_of_categories(rec)
+            cats_s = _stem(cats)
             nm = norm(empresa)
-            hit_cat = any(t in cats for t in cat_terms)
+            hit_cat = any(_stem(t) in cats_s for t in cat_terms)
             hit_name = any(t in nm for t in name_terms)
             if not empresa or not (hit_cat or hit_name):
                 rejected += 1

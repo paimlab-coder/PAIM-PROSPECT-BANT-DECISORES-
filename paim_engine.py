@@ -489,6 +489,13 @@ def props(f):
 def _fold(x):
  import unicodedata
  return ''.join(c for c in unicodedata.normalize('NFD',str(x or '')) if unicodedata.category(c)!='Mn').lower()
+def _stem(s):
+ out=[]
+ for tok in re.split(r'([_\s]+)',str(s or '')):
+  if tok.endswith('ies') and len(tok)>4:tok=tok[:-3]+'y'
+  elif tok.endswith('s') and not tok.endswith('ss') and len(tok)>3:tok=tok[:-1]
+  out.append(tok)
+ return ''.join(out)
 def _neg_hit(term,base):
  t=_fold(term)
  if len(t)<=4 and t.isalpha():return re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z])',base) is not None
@@ -496,7 +503,7 @@ def _neg_hit(term,base):
 def classify(f,segment):
  p,name,cat=props(f);rule=RULES.get(segment,{'cat':[],'name':[_fold(segment)],'neg':[]});base=_fold(name+' '+cat+' '+text(p.get('taxonomy')))
  if any(_neg_hit(x,base) for x in rule['neg']):return False,0
- cat_hit=sum(1 for x in rule['cat'] if _fold(x) in _fold(cat));name_hit=sum(1 for x in rule['name'] if _fold(x) in _fold(name));score=cat_hit*60+name_hit*45
+ cat_hit=sum(1 for x in rule['cat'] if _stem(_fold(x)) in _stem(_fold(cat)));name_hit=sum(1 for x in rule['name'] if _fold(x) in _fold(name));score=cat_hit*60+name_hit*45
  return score>=45,score
 def normalize(f,segment,uf):
  p,name,cat=props(f);addr=(p.get('addresses') or [{}])[0] or {};co=(f.get('geometry') or {}).get('coordinates') or [None,None];phones=p.get('phones') or [];emails=p.get('emails') or [];sites=p.get('websites') or []

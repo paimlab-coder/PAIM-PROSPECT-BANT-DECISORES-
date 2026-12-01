@@ -343,6 +343,9 @@ def _run_search(fn, args, label):
     app.logger.info('prospect INICIO %s | rss=%s MB', label, rss_mb())
     try:
         return fn(*args)
+    except Exception:
+        app.logger.exception('prospect ERRO %s', label)
+        raise
     finally:
         app.logger.info('prospect FIM %s | %.1fs | rss=%s MB', label, time.time() - started, rss_mb())
         _search_lock.release()
