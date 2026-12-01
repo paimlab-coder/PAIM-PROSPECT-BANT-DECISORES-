@@ -2606,9 +2606,15 @@
                             ciiu: cnaeItem?.ciiu || ''
                         };
                         const qs = new URLSearchParams(Object.assign({}, extra, base));
-                        let r = await fetchT(apiUrl('/api/prospect') + '?' + qs.toString(), 12 * 60 * 1000)
+                        let r, text, d;
+                        if (Prospect._osmOnly) {
+                            // Motor Overture indisponivel (memoria/limite no plano gratuito): busca direto no OpenStreetMap.
+                            Prospect._osmOnly = false;
+                            r = { ok: true };
+                            d = await osmProspect(p);
+                        } else {
+                        r = await fetchT(apiUrl('/api/prospect') + '?' + qs.toString(), 12 * 60 * 1000)
                           , text = await r.text();
-                        let d;
                         try {
                             d = JSON.parse(text)
                         } catch (_) {
@@ -2640,6 +2646,7 @@
                         }
                         if ((!r.ok || !d || !d.ok) && p.country_iso !== 'BR' && /n[aã]o suportad|not supported|unsupported|Munic[ií]pio n[aã]o configurado/i.test((d && d.error) || ''))
                             d = await osmProspect(p);
+                        }
                         if (!d.osm && (!r.ok || !d.ok)) {
                             if (p.country_iso !== 'BR' && /Munic[ií]pio n[aã]o configurado/i.test(d.error || ''))
                                 throw Error(`${d.error}. Este front está falando com um backend sem suporte a ${p.country} (${API_BASE}, versão ${Backend.version || 'desconhecida'}). Confira o API_BASE no index.html e se o deploy da versão 50-latam terminou.`);
@@ -2668,7 +2675,15 @@
                         renderGov();
                         loadIntel(p);
                         $('mStatus').textContent = `${Prospect.rows.length} prospects exibidos em ${d.radius_km || d.requested_km || p.km} km. ${d.scanned} locais examinados; ${d.matched} compatíveis` + (d.tiles_total ? `; ${d.tiles_processed || 0}/${d.tiles_total} blocos processados` : `; ${d.rejected || 0} rejeitados pelo filtro`) + `. ${p.city}/${p.uf} · ${p.country}. Fonte: ${d.fonte || 'Overture Maps'}.` + (d.osm ? ` O motor Overture ainda não atende ${p.country}; resultado do OpenStreetMap, que costuma ter menos telefones e e-mails cadastrados.` + (d.capped ? ` Raio limitado a 50 km nesta fonte (pedido: ${p.km} km).` : '') : '') + (d.partial ? ' Resultado parcial: alguns blocos falharam.' : '') + (d.truncated ? ' Área muito grande: a leitura parou no teto de segurança; reduza o raio para cobrir tudo.' : '') + (p.country_iso !== 'BR' && !d.country_iso ? ' Atenção: o backend não confirmou suporte a países fora do Brasil; confira se os resultados são da cidade certa.' : '')
+                        if (d.aviso) $('mStatus').textContent += ' ⚠ ' + d.aviso;
                     } catch (e) {
+                        if (!Prospect._osmTried && !/Sess[aã]o expirada|n[aã]o autenticad/i.test(e.message || '')) {
+                            Prospect._osmTried = true;
+                            Prospect._osmOnly = true;
+                            $('mStatus').textContent = 'Motor Overture indisponível agora (' + String(e.message || e).slice(0, 120) + '). Usando OpenStreetMap…';
+                            $('mSearch').disabled = false;
+                            try { return await prospect() } finally { Prospect._osmTried = false; Prospect._osmOnly = false }
+                        }
                         $('mStatus').textContent = 'Falha: ' + await explainFailure(e, p);
                         console.error(e)
                     } finally {

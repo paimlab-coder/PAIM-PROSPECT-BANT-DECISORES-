@@ -437,24 +437,13 @@ READ_COLUMNS = ('id', 'names', 'categories', 'basic_category', 'taxonomy', 'conf
 
 
 def s3_reader(release, bbox, source=None, filesystem=None):
-    """Leitura direta do Parquet do Overture com consumo baixo de memoria (plano gratuito = 512 MB):
-    so as colunas necessarias, sem leitura antecipada agressiva e sem threads extras.
-    A versao padrao da biblioteca usa 4 arquivos x 16 lotes em paralelo e derrubava o servidor."""
-    import pyarrow.dataset as ds
-    import pyarrow.compute as pc
+    """Leitor por arquivo (FileByFileReader) do Parquet de places do Overture."""
     import pyarrow.fs as pafs
-    xmin, ymin, xmax, ymax = bbox
     if source is None:
-        source = f'overturemaps-us-west-2/release/{release}/theme=places/type=place/'
+        source = f'overturemaps-us-west-2/release/{release}/theme=places/type=place'
     if filesystem is None:
         filesystem = pafs.S3FileSystem(anonymous=True, region='us-west-2', connect_timeout=20, request_timeout=60)
-    dataset = ds.dataset(source, filesystem=filesystem)
-    cols = [c for c in READ_COLUMNS if c in dataset.schema.names]
-    flt = ((pc.field('bbox', 'xmin') < xmax) & (pc.field('bbox', 'xmax') > xmin)
-           & (pc.field('bbox', 'ymin') < ymax) & (pc.field('bbox', 'ymax') > ymin))
-    scanner = dataset.scanner(columns=cols, filter=flt, use_threads=False, batch_size=4096,
-                              batch_readahead=1, fragment_readahead=1)
-    return scanner.to_reader()
+    return FileByFileReader(source, bbox, filesystem)
 
 
 MAX_RSS_MB = int(os.environ.get('LATAM_MAX_RSS_MB', '400'))
@@ -469,6 +458,72 @@ def _rss_mb():
     except Exception:
         pass
     return 0
+
+
+class FileByFileReader:
+    """Le o Parquet do Overture UM ARQUIVO POR VEZ, so os grupos de linhas que cruzam o bbox, e para antes de
+    estourar a memoria do Render gratuito (devolve o que ja achou; .truncated=True e .stop_reason explicam)."""
+
+    def __init__(self, source, bbox, filesystem, max_rss_mb=None):
+        self.source, self.bbox, self.fs = source, bbox, filesystem
+        self.max_rss = MAX_RSS_MB if max_rss_mb is None else max_rss_mb
+        self.truncated = False
+        self.stop_reason = ''
+        self.files_total = 0
+        self.files_done = 0
+
+    def _files(self):
+        import pyarrow.fs as pafs
+        infos = self.fs.get_file_info(pafs.FileSelector(self.source, recursive=False))
+        return sorted(i.path for i in infos if i.type == pafs.FileType.File)
+
+    def __iter__(self):
+        import gc
+        import pyarrow.parquet as pq
+        xmin, ymin, xmax, ymax = self.bbox
+        files = self._files()
+        self.files_total = len(files)
+        for path in files:
+            if self.max_rss and _rss_mb() > self.max_rss:
+                self.truncated = True
+                self.stop_reason = f'memoria perto do limite ({_rss_mb()} MB) apos {self.files_done}/{self.files_total} arquivos'
+                return
+            f = self.fs.open_input_file(path)
+            try:
+                pf = pq.ParquetFile(f)
+                md = pf.metadata
+                names = [md.schema.column(i).path for i in range(md.num_columns)]
+                ix = {n: names.index(n) for n in ('bbox.xmin', 'bbox.xmax', 'bbox.ymin', 'bbox.ymax') if n in names}
+                cols = [c for c in READ_COLUMNS if c in pf.schema_arrow.names]
+                keep = []
+                for rg in range(md.num_row_groups):
+                    g = md.row_group(rg)
+                    ok = True
+                    if len(ix) == 4:
+                        try:
+                            s = {k: g.column(i).statistics for k, i in ix.items()}
+                            if (s['bbox.xmin'].min >= xmax or s['bbox.xmax'].max <= xmin
+                                    or s['bbox.ymin'].min >= ymax or s['bbox.ymax'].max <= ymin):
+                                ok = False
+                        except Exception:
+                            ok = True  # sem estatistica: le o grupo para nao perder dados
+                    if ok:
+                        keep.append(rg)
+                if keep:
+                    for batch in pf.iter_batches(batch_size=2048, row_groups=keep, columns=cols):
+                        yield batch
+                        if self.max_rss and _rss_mb() > self.max_rss:
+                            self.truncated = True
+                            self.stop_reason = f'memoria perto do limite ({_rss_mb()} MB) no arquivo {self.files_done + 1}/{self.files_total}'
+                            return
+            finally:
+                try:
+                    f.close()
+                except Exception:
+                    pass
+                pf = md = None
+                gc.collect()
+            self.files_done += 1
 
 
 def _patch_overture_http(core):
@@ -556,6 +611,9 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
     bbox = bbox_around(lat, lon, km)
 
     if reader_factory is None:
+        if os.environ.get('OVERTURE_S3', '0') != '1':
+            # Leitura do Overture fora do Brasil derruba o plano gratuito (512 MB): desligada ate ser reescrita.
+            raise RuntimeError('Overture Maps desativado neste servidor (limite de memoria do plano gratuito); usando OpenStreetMap.')
         from overturemaps import core
         _patch_overture_http(core)
 
@@ -647,8 +705,16 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
             break
 
     rows.sort(key=lambda r: (-r['score'], r['distancia_km']))
+    if getattr(reader, 'truncated', False):
+        truncated = True
+    aviso = ''
+    if truncated:
+        aviso = ('Resultado PARCIAL: a leitura parou para nao derrubar o servidor gratuito'
+                 + (' (' + reader.stop_reason + ')' if getattr(reader, 'stop_reason', '') else '')
+                 + '. Use raio menor ou tente de novo.')
     return {
         'ok': True,
+        'aviso': aviso,
         'country_iso': iso,
         'country': SUPPORTED[iso],
         'center': {'lat': lat, 'lon': lon, 'label': display},
