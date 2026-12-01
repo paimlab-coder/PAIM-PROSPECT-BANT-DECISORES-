@@ -432,6 +432,45 @@ def overture_release(core=None):
     return _release_cache['v']
 
 
+READ_COLUMNS = ('id', 'names', 'categories', 'basic_category', 'taxonomy', 'confidence',
+                'websites', 'emails', 'phones', 'addresses', 'bbox')  # sem geometry/sources: bem menos memoria
+
+
+def s3_reader(release, bbox, source=None, filesystem=None):
+    """Leitura direta do Parquet do Overture com consumo baixo de memoria (plano gratuito = 512 MB):
+    so as colunas necessarias, sem leitura antecipada agressiva e sem threads extras.
+    A versao padrao da biblioteca usa 4 arquivos x 16 lotes em paralelo e derrubava o servidor."""
+    import pyarrow.dataset as ds
+    import pyarrow.compute as pc
+    import pyarrow.fs as pafs
+    xmin, ymin, xmax, ymax = bbox
+    if source is None:
+        source = f'overturemaps-us-west-2/release/{release}/theme=places/type=place/'
+    if filesystem is None:
+        filesystem = pafs.S3FileSystem(anonymous=True, region='us-west-2', connect_timeout=20, request_timeout=60)
+    dataset = ds.dataset(source, filesystem=filesystem)
+    cols = [c for c in READ_COLUMNS if c in dataset.schema.names]
+    flt = ((pc.field('bbox', 'xmin') < xmax) & (pc.field('bbox', 'xmax') > xmin)
+           & (pc.field('bbox', 'ymin') < ymax) & (pc.field('bbox', 'ymax') > ymin))
+    scanner = dataset.scanner(columns=cols, filter=flt, use_threads=False, batch_size=4096,
+                              batch_readahead=1, fragment_readahead=1)
+    return scanner.to_reader()
+
+
+MAX_RSS_MB = int(os.environ.get('LATAM_MAX_RSS_MB', '400'))
+
+
+def _rss_mb():
+    try:
+        with open('/proc/self/status') as f:
+            for line in f:
+                if line.startswith('VmRSS:'):
+                    return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return 0
+
+
 def _patch_overture_http(core):
     if getattr(core, '_paim_http_patched', False):
         return
@@ -525,7 +564,7 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
             erros = []
             # 1) leitura direta no S3 (nao depende do catalogo STAC, que recusa o IP do Render com HTTP 429)
             try:
-                return core.record_batch_reader('place', bbox=b, release=release, stac=False)
+                return s3_reader(release, b)
             except Exception as exc:
                 erros.append(f'S3 direto: {type(exc).__name__}: {exc}')
             # 2) com o catalogo STAC (mais rapido quando responde)
@@ -542,6 +581,9 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
     rows = []
 
     for batch in reader:
+        if MAX_RSS_MB and _rss_mb() > MAX_RSS_MB:
+            truncated = True  # protege o plano gratuito (512 MB): devolve o que ja foi lido em vez de cair
+            break
         # So as colunas usadas: reduz bastante a memoria no plano gratuito (512 MB).
         cols = [c for c in WANTED_COLUMNS if c in batch.schema.names]
         if cols:
