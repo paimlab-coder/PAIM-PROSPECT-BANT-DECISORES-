@@ -1,0 +1,27 @@
+SERVIÇO UNIFICADO (painel PAIM + RADAR BSA) - paim-bsa-unificado
+
+ARQUIVOS (todos na RAIZ do repositório PAIM-PROSPECT-BANT-DECISORES-):
+  app.py, latam_engine.py, paim_engine.py, requirements.txt, render.yaml, index.html
+
+FORMULÁRIO "New Web Service" NO RENDER
+  Source Code ........ paimlab-coder / PAIM-PROSPECT-BANT-DECISORES-   (branch main)
+  Name ............... paim-bsa-unificado   (ou outro; vira parte da URL)
+  Language ........... Python 3      <-- NÃO deixe Docker
+  Region ............. Oregon (US West)
+  Root Directory ..... (vazio)
+  Build Command ...... pip install -r requirements.txt
+  Start Command ...... gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 900
+  Instance Type ...... Free (para testar)
+
+  Environment Variables:
+    PYTHON_VERSION = 3.11.9
+    SECRET_KEY     = clique em "Generate" (valor aleatório; NÃO mude depois, senão derruba as sessões)
+    PAIM_USERS     = {"seu.usuario": "hash"}   (gere o hash no Gerador de senha, igual ao serviço cld)
+
+  Advanced > Health Check Path: /api/health
+
+DEPOIS DO DEPLOY
+  Abra https://<nome-do-servico>.onrender.com/ , entre com usuário/senha e use o painel.
+  Sempre acesse por esse endereço (é ele que entrega o painel depois do login).
+
+NÃO MUDA NADA nos serviços existentes: "cld" continua como está e o BANT (bant-app-paim) continua isolado.
