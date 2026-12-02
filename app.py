@@ -35,6 +35,7 @@ from flask import (Flask, Response, jsonify, make_response, redirect, request,
 
 import paim_engine as engine
 import latam_engine as latam
+import noticias as _noticias
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -516,6 +517,27 @@ def news_api():
         seen.add(k)
         uniq.append(it)
     return jsonify({'ok': True, 'items': uniq, 'erros': erros, 'fetchedAt': _time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime()), 'fonte': 'Google Notícias (RSS)'})
+
+
+@app.post('/api/empresa-noticias')
+def empresa_noticias_api():
+    """Noticia verificada por empresa (aba Prospect). So devolve noticia cujo titulo cita a empresa e trata de
+    movimento de negocio; caso contrario devolve noticia=null e o painel nao mostra link nenhum."""
+    body = request.get_json(silent=True) or {}
+    lang = body.get('lang') if body.get('lang') in ('pt', 'es', 'en') else 'pt'
+    emp = []
+    for e in (body.get('empresas') or [])[:20]:
+        nome = str(e.get('nome') or '').strip()[:120]
+        if nome and e.get('id') is not None:
+            emp.append({'id': str(e['id']), 'nome': nome, 'cidade': str(e.get('cidade') or '').strip()[:80]})
+    if not emp:
+        return jsonify({'ok': False, 'error': 'Informe empresas.'}), 400
+    try:
+        res = _noticias.lote(emp, lang)
+    except Exception as exc:
+        app.logger.exception('empresa-noticias')
+        return jsonify({'ok': False, 'error': type(exc).__name__}), 500
+    return jsonify({'ok': True, 'resultados': res, 'fonte': 'Google Notícias (RSS)'})
 
 
 @app.route('/api/diagnostico')

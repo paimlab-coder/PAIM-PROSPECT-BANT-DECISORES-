@@ -2828,9 +2828,12 @@
                         Longitude: r.longitude,
                         Score: r.score,
                         Situacao: r.situacao || '',
-                        'Decisores (busca LinkedIn)': r.empresa ? prospectLinks(r).linkedin : '',
-                        'Noticias (busca Google)': r.empresa ? prospectLinks(r).news : '',
-                        'Fonte do dado (link)': r.empresa ? prospectLinks(r).src : ''
+                        'Noticia verificada (titulo)': r._news ? r._news.titulo : '',
+                        'Noticia verificada (link)': r._news ? r._news.url : '',
+                        'Noticia (fonte)': r._news ? r._news.fonte : '',
+                        'Noticia (data)': r._news ? r._news.data : '',
+                        'Decisores (busca LinkedIn, so com noticia)': r._news ? prospectLinks(r).linkedin : '',
+                        'Fonte do dado (link)': r.osm_url || ''
                     }));
                     if (xlsx && window.XLSX) {
                         const wb = XLSX.utils.book_new()
@@ -3189,35 +3192,57 @@
                 // Sao buscas prontas, NAO nomes confirmados: o nome so aparece se a fonte do dado trouxer o contato.
                 function prospectLinks(r) {
                     const L = window.PAIM_LANG || 'pt';
-                    const nome = String(r.empresa || '').replace(/"/g, ''), cid = r.cidade || '', pais = r.pais || '';
+                    const nome = String(r.empresa || '').replace(/"/g, ''), cid = r.cidade || '';
                     const roles = {
                         pt: '(logística OR "supply chain" OR diretor OR gerente OR compras OR operações OR armazém)',
                         es: '(logística OR "supply chain" OR director OR gerente OR compras OR operaciones OR almacén)',
                         en: '(logistics OR "supply chain" OR director OR manager OR procurement OR operations OR warehouse)'
                     }[L] || '';
-                    const g = q => 'https://www.google.com/search?q=' + encodeURIComponent(q);
                     const T = {
-                        pt: { li: 'Decisores no LinkedIn', news: 'Notícias', site: 'Site oficial', mail: 'Buscar e-mail', map: 'Google Maps', src: 'Fonte do dado', siteq: 'site oficial', mailq: 'email contato' },
-                        es: { li: 'Decisores en LinkedIn', news: 'Noticias', site: 'Sitio oficial', mail: 'Buscar e-mail', map: 'Google Maps', src: 'Fuente del dato', siteq: 'sitio oficial', mailq: 'email contacto' },
-                        en: { li: 'Decision makers on LinkedIn', news: 'News', site: 'Official website', mail: 'Find e-mail', map: 'Google Maps', src: 'Data source', siteq: 'official website', mailq: 'contact email' }
+                        pt: { li: 'Decisores no LinkedIn', wait: 'verificando notícias…', none: '—', site: 'Site oficial', src: 'Fonte do dado' },
+                        es: { li: 'Decisores en LinkedIn', wait: 'verificando noticias…', none: '—', site: 'Sitio oficial', src: 'Fuente del dato' },
+                        en: { li: 'Decision makers on LinkedIn', wait: 'checking news…', none: '—', site: 'Official website', src: 'Data source' }
                     }[L] || {};
                     const hasSite = !!r.website;
-                    const siteUrl = hasSite ? (/^https?:/i.test(r.website) ? r.website : 'http://' + r.website) : g(`"${nome}" ${cid} ${pais} ${T.siteq}`);
-                    const lat = num(r.latitude), lon = num(r.longitude);
-                    const mapUrl = (lat || lat === 0) && (lon || lon === 0) ? `https://www.google.com/maps/search/?api=1&query=${lat},${lon}` : g(`"${nome}" ${cid} maps`);
-                    const srcUrl = r.osm_url || mapUrl;
+                    const siteUrl = hasSite ? (/^https?:/i.test(r.website) ? r.website : 'http://' + r.website) : '';
+                    const n = r._news || null;
                     return {
-                        linkedin: g(`site:linkedin.com/in "${nome}" ${roles}`),
-                        news: 'https://www.google.com/search?tbm=nws&q=' + encodeURIComponent(`"${nome}" ${cid}`),
-                        site: siteUrl, hasSite,
-                        mail: r.email ? 'mailto:' + r.email : g(`"${nome}" ${cid} ${T.mailq}`),
-                        map: mapUrl, src: srcUrl, T
+                        news: n,
+                        newsState: r._news === undefined ? 'wait' : (n ? 'ok' : 'none'),
+                        // so oferece a busca de decisores quando a empresa tem noticia verificada (empresa confirmada na imprensa)
+                        linkedin: n ? 'https://www.google.com/search?q=' + encodeURIComponent(`site:linkedin.com/in "${nome}" ${roles}`) : '',
+                        site: siteUrl, hasSite, src: r.osm_url || '', T
                     };
                 }
                 function prospectLinkCells(r) {
-                    const k = prospectLinks(r), T = k.T, a = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`;
-                    return `<td class="pl-cell">${a(k.linkedin, T.li)}<br>${r.email ? a(k.mail, r.email) : a(k.mail, T.mail)}</td>`
-                        + `<td class="pl-cell">${a(k.news, T.news)}<br>${a(k.site, T.site)}<br>${a(k.map, T.map)}<br>${a(k.src, T.src)}</td>`;
+                    const k = prospectLinks(r), T = k.T, a = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)} ↗</a>`;
+                    const dec = k.linkedin ? a(k.linkedin, T.li) : (k.newsState === 'wait' ? `<small>${esc(T.wait)}</small>` : esc(T.none));
+                    let nw;
+                    if (k.news) {
+                        nw = `<a href="${esc(k.news.url)}" target="_blank" rel="noopener noreferrer" title="${esc(k.news.titulo)}">${esc(k.news.titulo.length > 90 ? k.news.titulo.slice(0, 87) + '…' : k.news.titulo)} ↗</a><br><small>${esc([k.news.fonte, k.news.data].filter(Boolean).join(' · '))}</small>`;
+                    } else nw = k.newsState === 'wait' ? `<small>${esc(T.wait)}</small>` : esc(T.none);
+                    return `<td class="pl-cell">${dec}</td><td class="pl-cell">${nw}</td>`;
+                }
+                // Noticias verificadas: o servidor consulta o Google Noticias e so devolve a noticia se o titulo citar a empresa
+                // e tratar de movimento de negocio. Sem noticia que case, a celula fica vazia (nenhum link).
+                function newsPending() {
+                    if (window.__newsBusy) return;
+                    const todo = Prospect.rows.filter(r => r.empresa && r._news === undefined && (r._newsTry || 0) < 2).slice(0, 15);
+                    if (!todo.length) return;
+                    window.__newsBusy = true;
+                    todo.forEach(r => r._newsTry = (r._newsTry || 0) + 1);
+                    fetch(apiUrl('/api/empresa-noticias'), {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ lang: window.PAIM_LANG || 'pt', empresas: todo.map(r => ({ id: r._id, nome: r.empresa, cidade: r.cidade || '' })) })
+                    }).then(x => x.json()).then(d => {
+                        const res = (d && d.resultados) || {};
+                        todo.forEach(r => {
+                            const x = res[String(r._id)];
+                            if (x && String(x.status || '').indexOf('erro') !== 0) r._news = x.noticia || null;
+                            else if ((r._newsTry || 0) >= 2) r._news = null;
+                        });
+                    }).catch(() => { todo.forEach(r => { if ((r._newsTry || 0) >= 2) r._news = null; }); })
+                      .finally(() => { window.__newsBusy = false; renderProspectTable(); });
                 }
                 window.PAIM_REDRAW = () => { if (Prospect.rows.length) renderProspectTable(); };
                 function renderProspectTable() {
@@ -3231,6 +3256,7 @@
                     }
                     ).join('') : '<tr><td colspan="9" class="empty">Nenhum prospect externo.</td></tr>';
                     renderProfileSelect();
+                    setTimeout(newsPending, 50);
                     document.querySelectorAll('.prospectCheck').forEach(c => c.addEventListener('change', () => c.checked ? Prospect.selected.add(c.dataset.id) : Prospect.selected.delete(c.dataset.id)))
                 }
                 function sendToHub(explicit) {

@@ -25,3 +25,12 @@ DEPOIS DO DEPLOY
   Sempre acesse por esse endereço (é ele que entrega o painel depois do login).
 
 NÃO MUDA NADA nos serviços existentes: "cld" continua como está e o BANT (bant-app-paim) continua isolado.
+
+=== v10: noticias verificadas ===
+Arquivo novo: noticias.py (subir junto com index.html, app.py, latam_engine.py, paim_engine.py, precisao.py).
+A coluna "Noticias" nao abre mais busca generica. O servidor consulta o Google Noticias por empresa e so mostra
+uma noticia quando o TITULO cita o nome da empresa, trata de movimento de negocio (expansao, obra, investimento,
+centro/planta, contratacao, automacao, logistica...), nao e policial/promocao e e dos ultimos 180 dias.
+Nomes genericos ou curtos (ex.: "Centro Odontologico", "Logistica Sul", "3R") nao sao consultados.
+Sem noticia que case: as colunas "Decisores" e "Noticias" ficam com "—" e SEM link. O link de decisores (LinkedIn)
+so aparece para empresa com noticia verificada. Endpoint novo: POST /api/empresa-noticias (exige login, 20 por vez).
