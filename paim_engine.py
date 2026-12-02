@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
+import precisao as _prec
 import csv, io, json, math, os, re, ssl, subprocess, sys, threading, time, urllib.parse, urllib.request, webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -500,16 +501,17 @@ def _neg_hit(term,base):
  t=_fold(term)
  if len(t)<=4 and t.isalpha():return re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z])',base) is not None
  return t in base
-def classify(f,segment):
+def classify(f,segment,precisao='alta'):
  p,name,cat=props(f);rule=RULES.get(segment,{'cat':[],'name':[_fold(segment)],'neg':[]});base=_fold(name+' '+cat+' '+text(p.get('taxonomy')))
  if any(_neg_hit(x,base) for x in rule['neg']):return False,0
+ if _prec.denied(name,cat+' '+text(p.get('taxonomy')),segment,precisao):return False,0
  cat_hit=sum(1 for x in rule['cat'] if _stem(_fold(x)) in _stem(_fold(cat)));name_hit=sum(1 for x in rule['name'] if _fold(x) in _fold(name));score=cat_hit*60+name_hit*45
  return score>=45,score
 def normalize(f,segment,uf):
  p,name,cat=props(f);addr=(p.get('addresses') or [{}])[0] or {};co=(f.get('geometry') or {}).get('coordinates') or [None,None];phones=p.get('phones') or [];emails=p.get('emails') or [];sites=p.get('websites') or []
  contact=(20 if phones else 0)+(20 if sites else 0)+(15 if emails else 0)+(15 if addr.get('freeform') else 0)+(15 if name else 0)+15
  return{'id':f.get('id',''),'empresa':name,'origem':'Overture Maps','segmento':segment,'categoria':cat,'endereco':addr.get('freeform') or '','cidade':addr.get('locality') or '','uf':addr.get('region') or uf,'cep':addr.get('postcode') or '','telefone':phones[0] if phones else '','email':emails[0] if emails else '','website':sites[0] if sites else '','longitude':co[0] if len(co)>1 else None,'latitude':co[1] if len(co)>1 else None,'score':min(100,contact)}
-def prospect(city,uf,segment,km,limit,min_score):
+def prospect(city,uf,segment,km,limit,min_score,precisao='alta'):
  key_city=f'{uf}|{city}'
  if key_city not in CITY:raise ValueError(f'Município não configurado: {city}/{uf}')
  km=max(5,min(250,int(km)));limit=max(1,min(1500,int(limit)));lat0,lon0=CITY[key_city]
@@ -534,7 +536,7 @@ def prospect(city,uf,segment,km,limit,min_score):
     try:
      if _haversine_km(lat0,lon0,float(co[1]),float(co[0]))>km:continue
     except (TypeError,ValueError):continue
-    scanned+=1;ok,_=classify(f,segment)
+    scanned+=1;ok,_=classify(f,segment,precisao)
     if not ok:rejected+=1;continue
     matched+=1;r=normalize(f,segment,uf)
     if not r['empresa'] or r['score']<min_score or r['latitude'] is None:continue

@@ -416,7 +416,15 @@
                     grid-template-columns: 1fr
                 }
             }
-        </style>
+        
+            .langbar { display: flex; gap: 6px; align-items: center; justify-content: flex-end; margin: 0 0 10px; }
+            .langbar .lang-lbl { font-size: 11px; color: var(--mut); margin-right: 4px; }
+            .langbar button { border: 1px solid var(--line); background: var(--card, #fff); color: var(--ink); border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
+            .langbar button.on { background: var(--o, #f58220); border-color: var(--o, #f58220); color: #fff; }
+            .pl-cell { font-size: 11px; line-height: 1.5; white-space: nowrap; }
+            .pl-cell a { color: var(--b, #06418a); text-decoration: none; font-weight: 600; }
+            .pl-cell a:hover { text-decoration: underline; }
+</style>
         <!-- SheetJS -->
         <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
         <!-- Mapa real: Leaflet + agrupamento de pontos (gratuito, sem chave de API) -->
@@ -1091,6 +1099,13 @@
                                         <option>1500</option>
                                     </select>
                                 </div>
+                                <div>
+                                    <label>PRECISÃO</label>
+                                    <select id="mPrecisao" title="Alta: rejeita escolas, clínicas, igrejas, hotéis etc. e exige termos do segmento. Ampla: mais resultados, menos exatos.">
+                                        <option value="alta" selected>Alta (recomendada)</option>
+                                        <option value="ampla">Ampla (mais leads)</option>
+                                    </select>
+                                </div>
                             </div>
                             <div class="map-actions">
                                 <button class="btn primary" id="mSearch">Prospectar com Overture Maps</button>
@@ -1126,9 +1141,11 @@
                                                 <th>Cidade/UF</th>
                                                 <th>Telefone / E-mail / Site</th>
                                                 <th>Score contato</th>
+                                                <th>Decisores</th>
+                                                <th>Notícias · Fontes</th>
                                             </tr>
                                         </thead>
-                                        <tbody id="mapCompanyTableBody"><tr><td colspan="7" class="empty">Nenhum prospect externo.</td></tr></tbody>
+                                        <tbody id="mapCompanyTableBody"><tr><td colspan="9" class="empty">Nenhum prospect externo.</td></tr></tbody>
                                     </table>
                                 </div>
                             </aside>
@@ -2516,6 +2533,12 @@
                     }
                     throw last || Error('OpenStreetMap indisponível')
                 }
+                // Precisao (OSM): instituicoes que nao sao alvo B2B de armazenagem/intralogistica.
+                const OSM_DENY = /(^|[^a-z0-9])(escuela|escola|colegio|liceo|school|kinder|jardin de infantes|creche|guarderia|universidad|universidade|university|facultad|faculdade|odontol|dental|dentista|dentist|clinica|clinic|consultorio|policlinica|sanatorio|residencia|residencial|estudiantil|student|hostel|hotel|pousada|posada|iglesia|igreja|church|parroquia|capilla|templo|restaurante|restaurant|parrilla|pizzeria|cafeteria|lanchonete|heladeria|panaderia|gimnasio|gym|peluqueria|barberia|estetica|veterinaria|psicolog|kinesiolog|fisioterap|oftalm|juzgado|municipalidad|intendencia|comisaria|bomberos|biblioteca|museo|teatro|funeraria|cementerio|club deportivo|club social|estadio)/;
+                const OSM_LOGISTICS_SEGS = new Set(['Depósitos de mercadorias para terceiros, exceto armazéns gerais e guarda-móveis', 'Operador logístico', 'Centro de distribuição', 'Transportadora', 'E-commerce', 'Self storage e guarda-móveis']);
+                const OSM_LOG_POS = /(logist|deposit|almac|bodega|distribui|distribuc|warehouse|cargo|carga|transport|flete|fulfil|frigor|frio|cold|storage|mayorist|atacad|wholesale|depot|3pl|cedis|expedi|despacho|courier|encomienda)/;
+                const OSM_PERMISSIVE = new Set(['Saúde e hospitalar', 'Farmacêutica', 'Supermercado', 'Varejo', 'Atacadista', 'Bebidas', 'Alimentos']);
+                const foldTxt = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
                 async function osmProspect(p) {
                     const item = CNAE_LIST.find(i => i.code === p.cnae);
                     const seg = p.segment || (item && item.seg) || '';
@@ -2527,12 +2550,21 @@
                     if (!g || !g[0]) throw Error(`cidade não localizada no OpenStreetMap: ${q}.`);
                     const lat = +g[0].lat, lon = +g[0].lon, km = Math.min(p.km, 50), R = Math.round(km * 1000);
                     $('mStatus').innerHTML = `Buscando ${esc(seg || 'empresas')} em ${km} km de ${esc(p.city)} no OpenStreetMap (pode levar até 1 minuto)…<div class="progress"><i style="width:70%"></i></div>`;
-                    const query = `[out:json][timeout:90];(${filters.map(f => `nwr${f}["name"](around:${R},${lat},${lon});`).join('')});out center tags ${Math.min(p.limit * 4, 4000)};`;
+                    const strict = (p.precisao || 'alta') !== 'ampla' && !OSM_PERMISSIVE.has(seg);
+                    // Alta precisao: o proprio Overpass ja descarta amenity/saude/turismo/lazer/religiao/educacao.
+                    const excl = strict ? '[!"amenity"][!"healthcare"][!"tourism"][!"leisure"][!"religion"][!"education"]' : '';
+                    const query = `[out:json][timeout:90];(${filters.map(f => `nwr${f}["name"]${excl}(around:${R},${lat},${lon});`).join('')});out center tags ${Math.min(p.limit * 4, 4000)};`;
                     const d = await overpass(query);
                     const els = (d && d.elements) || [], seen = new Set(), rows = [];
                     els.forEach(e => {
                         const t = e.tags || {}, la = e.lat ?? (e.center && e.center.lat), lo = e.lon ?? (e.center && e.center.lon);
                         if (!t.name || la == null) return;
+                        if (strict) {
+                            const nf = ' ' + foldTxt(t.name) + ' ';
+                            if (OSM_DENY.test(nf)) return;
+                            // Segmentos logisticos: "building=warehouse" sozinho vem muito mal etiquetado; exige termo logistico no nome ou tag industrial/office.
+                            if (OSM_LOGISTICS_SEGS.has(seg) && !t.industrial && t.office !== 'logistics' && !t.shop && !t.craft && !OSM_LOG_POS.test(nf)) return;
+                        }
                         const k = norm(t.name) + '|' + Math.round(la * 200) + '|' + Math.round(lo * 200);
                         if (seen.has(k)) return;
                         seen.add(k);
@@ -2574,7 +2606,8 @@
                         cnae: $('mCnae')?.value || '',
                         km: +$('mRadius').value,
                         limit: +$('mLimit').value,
-                        min_score: +$('mScore').value
+                        min_score: +$('mScore').value,
+                        precisao: ($('mPrecisao') && $('mPrecisao').value) || 'alta'
                     };
                     if (!p.uf || !p.city || p.city === OTHER_CITY || (!p.segment && !p.cnae)) {
                         $('mStatus').textContent = `Selecione ${cfg?.regionLabel || 'Estado'}, Cidade e um Segmento ou ${p.country_iso === 'BR' ? 'CNAE' : 'Atividade'}.`;
@@ -2596,7 +2629,8 @@
                             cnae: CNAE_BACKEND[p.cnae] || p.cnae,
                             km: String(p.km),
                             limit: String(p.limit),
-                            min_score: String(p.min_score)
+                            min_score: String(p.min_score),
+                            precisao: p.precisao
                         };
                         const extra = p.country_iso === 'BR' ? {} : {
                             country: p.country,
@@ -2793,7 +2827,10 @@
                         Latitude: r.latitude,
                         Longitude: r.longitude,
                         Score: r.score,
-                        Situacao: r.situacao || ''
+                        Situacao: r.situacao || '',
+                        'Decisores (busca LinkedIn)': r.empresa ? prospectLinks(r).linkedin : '',
+                        'Noticias (busca Google)': r.empresa ? prospectLinks(r).news : '',
+                        'Fonte do dado (link)': r.empresa ? prospectLinks(r).src : ''
                     }));
                     if (xlsx && window.XLSX) {
                         const wb = XLSX.utils.book_new()
@@ -3148,6 +3185,41 @@
                     sel.innerHTML = '<option value="">Selecione uma empresa</option>' + (Prospect.rows.length ? `<optgroup label="Última prospecção (${Prospect.rows.length})">` + Prospect.rows.map(r => `<option value="p:${esc(r._id)}">${esc(r.empresa)} · ${esc(r.status || 'Pendente')} · score ${esc(r.score || 0)}</option>`).join('') + '</optgroup>' : '') + (Hub.rows.length ? `<optgroup label="Base do Hub (${Hub.rows.length})">` + Hub.rows.map(r => `<option value="h:${esc(r.id)}">${esc(r.empresa)}</option>`).join('') + '</optgroup>' : '');
                     sel.value = cur
                 }
+                // Links de pesquisa (mesma logica do Radar BSA): decisores no LinkedIn, noticias e fontes da empresa.
+                // Sao buscas prontas, NAO nomes confirmados: o nome so aparece se a fonte do dado trouxer o contato.
+                function prospectLinks(r) {
+                    const L = window.PAIM_LANG || 'pt';
+                    const nome = String(r.empresa || '').replace(/"/g, ''), cid = r.cidade || '', pais = r.pais || '';
+                    const roles = {
+                        pt: '(logística OR "supply chain" OR diretor OR gerente OR compras OR operações OR armazém)',
+                        es: '(logística OR "supply chain" OR director OR gerente OR compras OR operaciones OR almacén)',
+                        en: '(logistics OR "supply chain" OR director OR manager OR procurement OR operations OR warehouse)'
+                    }[L] || '';
+                    const g = q => 'https://www.google.com/search?q=' + encodeURIComponent(q);
+                    const T = {
+                        pt: { li: 'Decisores no LinkedIn', news: 'Notícias', site: 'Site oficial', mail: 'Buscar e-mail', map: 'Google Maps', src: 'Fonte do dado', siteq: 'site oficial', mailq: 'email contato' },
+                        es: { li: 'Decisores en LinkedIn', news: 'Noticias', site: 'Sitio oficial', mail: 'Buscar e-mail', map: 'Google Maps', src: 'Fuente del dato', siteq: 'sitio oficial', mailq: 'email contacto' },
+                        en: { li: 'Decision makers on LinkedIn', news: 'News', site: 'Official website', mail: 'Find e-mail', map: 'Google Maps', src: 'Data source', siteq: 'official website', mailq: 'contact email' }
+                    }[L] || {};
+                    const hasSite = !!r.website;
+                    const siteUrl = hasSite ? (/^https?:/i.test(r.website) ? r.website : 'http://' + r.website) : g(`"${nome}" ${cid} ${pais} ${T.siteq}`);
+                    const lat = num(r.latitude), lon = num(r.longitude);
+                    const mapUrl = (lat || lat === 0) && (lon || lon === 0) ? `https://www.google.com/maps/search/?api=1&query=${lat},${lon}` : g(`"${nome}" ${cid} maps`);
+                    const srcUrl = r.osm_url || mapUrl;
+                    return {
+                        linkedin: g(`site:linkedin.com/in "${nome}" ${roles}`),
+                        news: 'https://www.google.com/search?tbm=nws&q=' + encodeURIComponent(`"${nome}" ${cid}`),
+                        site: siteUrl, hasSite,
+                        mail: r.email ? 'mailto:' + r.email : g(`"${nome}" ${cid} ${T.mailq}`),
+                        map: mapUrl, src: srcUrl, T
+                    };
+                }
+                function prospectLinkCells(r) {
+                    const k = prospectLinks(r), T = k.T, a = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`;
+                    return `<td class="pl-cell">${a(k.linkedin, T.li)}<br>${r.email ? a(k.mail, r.email) : a(k.mail, T.mail)}</td>`
+                        + `<td class="pl-cell">${a(k.news, T.news)}<br>${a(k.site, T.site)}<br>${a(k.map, T.map)}<br>${a(k.src, T.src)}</td>`;
+                }
+                window.PAIM_REDRAW = () => { if (Prospect.rows.length) renderProspectTable(); };
                 function renderProspectTable() {
                     const a = Prospect.rows
                       , tb = $('mapCompanyTableBody');
@@ -3155,9 +3227,9 @@
                         return;
                     tb.innerHTML = a.length ? a.map(r => {
                         const cls = r.status === 'Aprovado' ? 'ok' : r.status === 'Descartado' ? 'no' : '';
-                        return `<tr><td><input class="prospectCheck" type="checkbox" data-id="${esc(r._id)}"${Prospect.selected.has(r._id) ? ' checked' : ''}></td><td><button class="linkbtn" data-open="${esc(r._id)}" title="Abrir Empresa 360°">${esc(r.empresa)}</button><br><small>${esc(r.endereco || '-')}</small><br><span class="st ${cls}">${esc(r.status || 'Pendente')}</span></td><td>${esc(r.origem)}<br><span class="${r.situacao === 'Nova empresa' ? 'prospect-new' : 'prospect-existing'}">${esc(r.situacao)}</span></td><td>${esc(r.segmento)}<br><small>${esc(r.categoria)}</small></td><td>${esc((r.cidade || '-') + '/' + (r.uf || '-'))}</td><td>${esc([r.telefone, r.email, r.website].filter(Boolean).join(' · ') || '-')}</td><td>${r.score}</td></tr>`
+                        return `<tr><td><input class="prospectCheck" type="checkbox" data-id="${esc(r._id)}"${Prospect.selected.has(r._id) ? ' checked' : ''}></td><td><button class="linkbtn" data-open="${esc(r._id)}" title="Abrir Empresa 360°">${esc(r.empresa)}</button><br><small>${esc(r.endereco || '-')}</small><br><span class="st ${cls}">${esc(r.status || 'Pendente')}</span></td><td>${esc(r.origem)}<br><span class="${r.situacao === 'Nova empresa' ? 'prospect-new' : 'prospect-existing'}">${esc(r.situacao)}</span></td><td>${esc(r.segmento)}<br><small>${esc(r.categoria)}</small></td><td>${esc((r.cidade || '-') + '/' + (r.uf || '-'))}</td><td>${esc([r.telefone, r.email, r.website].filter(Boolean).join(' · ') || '-')}</td><td>${r.score}</td>${prospectLinkCells(r)}</tr>`
                     }
-                    ).join('') : '<tr><td colspan="7" class="empty">Nenhum prospect externo.</td></tr>';
+                    ).join('') : '<tr><td colspan="9" class="empty">Nenhum prospect externo.</td></tr>';
                     renderProfileSelect();
                     document.querySelectorAll('.prospectCheck').forEach(c => c.addEventListener('change', () => c.checked ? Prospect.selected.add(c.dataset.id) : Prospect.selected.delete(c.dataset.id)))
                 }
@@ -3975,6 +4047,121 @@ y&gt;
   });
 
   new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+})();
+</script>
+
+<script id="paim-i18n">
+(function () {
+  'use strict';
+  var TARGETS = ['v-geomap', 'v-profile', 'v-cnae', 'v-radar', 'v-icp'];
+  var DICT = {"Mapa de Prospecção Externa": ["External Prospecting Map", "Mapa de Prospección Externa"], "PAÍS": ["COUNTRY", "PAÍS"], "IDH DO PAÍS": ["COUNTRY HDI", "IDH DEL PAÍS"], "RENDA PER CAPITA": ["INCOME PER CAPITA", "INGRESO PER CÁPITA"], "ESTADO / UF": ["STATE / PROVINCE", "ESTADO / PROVINCIA"], "CIDADE": ["CITY", "CIUDAD"], "SEGMENTO BSA": ["BSA SEGMENT", "SEGMENTO BSA"], "CÓDIGO CNAE": ["CNAE CODE", "CÓDIGO CNAE"], "ATIVIDADE (CIIU REV.4)": ["ACTIVITY (ISIC REV.4)", "ACTIVIDAD (CIIU REV.4)"], "RAIO:": ["RADIUS:", "RADIO:"], "SCORE DE CONTATO": ["CONTACT SCORE", "SCORE DE CONTACTO"], "LIMITE": ["LIMIT", "LÍMITE"], "PRECISÃO": ["PRECISION", "PRECISIÓN"], "ESTADO": ["STATE", "ESTADO"], "DEPARTAMENTO": ["DEPARTMENT", "DEPARTAMENTO"], "PROVÍNCIA": ["PROVINCE", "PROVINCIA"], "REGIÃO": ["REGION", "REGIÓN"], "PREFEITURA": ["PREFECTURE", "PREFECTURA"], "EMIRADO": ["EMIRATE", "EMIRATO"], "DISTRITO": ["DISTRICT", "DISTRITO"], "PARÓQUIA": ["PARISH", "PARROQUIA"], "VOIVODIA": ["VOIVODESHIP", "VOIVODATO"], "COMUNIDADE AUTÔNOMA": ["AUTONOMOUS COMMUNITY", "COMUNIDAD AUTÓNOMA"], "ESTADO (LAND)": ["STATE (LAND)", "ESTADO (LAND)"], "Prospectar com Overture Maps": ["Prospect with Overture Maps", "Prospectar con Overture Maps"], "Consultar no Google Maps": ["Check on Google Maps", "Consultar en Google Maps"], "Exportar Prospects CSV": ["Export Prospects CSV", "Exportar Prospects CSV"], "Adicionar selecionados à Lista BDR": ["Add selected to BDR list", "Añadir seleccionados a la lista BDR"], "Enviar à base do Hub": ["Send to Hub base", "Enviar a la base del Hub"], "Limpar Filtros": ["Clear filters", "Limpiar filtros"], "Exportar XLSX": ["Export XLSX", "Exportar XLSX"], "Exportar CSV": ["Export CSV", "Exportar CSV"], "Empresas encontradas": ["Companies found", "Empresas encontradas"], "Empresa": ["Company", "Empresa"], "Origem": ["Source", "Origen"], "Segmento / CNAE": ["Segment / CNAE", "Segmento / CNAE"], "Cidade/UF": ["City/State", "Ciudad/Estado"], "Telefone / E-mail / Site": ["Phone / E-mail / Website", "Teléfono / E-mail / Sitio web"], "Score contato": ["Contact score", "Score de contacto"], "Decisores": ["Decision makers", "Decisores"], "Notícias · Fontes": ["News · Sources", "Noticias · Fuentes"], "Nenhum prospect externo.": ["No external prospects.", "Ningún prospecto externo."], "Selecione os filtros e clique em Prospectar com Overture Maps.": ["Select the filters and click Prospect with Overture Maps.", "Seleccione los filtros y haga clic en Prospectar con Overture Maps."], "Selecione País, Estado/Província, Cidade e Segmento ou CNAE/CIIU. A prospecção usa Overture Maps, sem Google, API Key ou Overpass.": ["Select Country, State/Province, City and Segment or CNAE/ISIC. Prospecting uses Overture Maps, with no Google, API key or Overpass.", "Seleccione País, Estado/Provincia, Ciudad y Segmento o CNAE/CIIU. La prospección usa Overture Maps, sin Google, API Key ni Overpass."], "Inteligência da praça": ["Local market intelligence", "Inteligencia de la plaza"], "Economia local": ["Local economy", "Economía local"], "Faça uma prospecção para carregar os indicadores da cidade.": ["Run a prospecting search to load the city indicators.", "Realice una prospección para cargar los indicadores de la ciudad."], "Cobertura de canais de contato": ["Contact channel coverage", "Cobertura de canales de contacto"], "Principais categorias encontradas": ["Top categories found", "Principales categorías encontradas"], "Score de contato dos prospects": ["Prospect contact score", "Score de contacto de los prospectos"], "Selecionar todos": ["Select all", "Seleccionar todos"], "Envia os selecionados (ou todos, se nenhum estiver marcado) para Dashboard, Busca, Mapa Hub Base e Empresa 360°": ["Sends the selected companies (or all, if none is checked) to Dashboard, Search, Hub Base Map and Company 360°", "Envía los seleccionados (o todos, si ninguno está marcado) a Dashboard, Búsqueda, Mapa Hub Base y Empresa 360°"], "Alta (recomendada)": ["High (recommended)", "Alta (recomendada)"], "Ampla (mais leads)": ["Broad (more leads)", "Amplia (más leads)"], "Todos os Segmentos": ["All segments", "Todos los segmentos"], "Todos os CNAEs": ["All CNAEs", "Todos los CNAE"], "Todas as atividades": ["All activities", "Todas las actividades"], "Todas": ["All", "Todas"], "Todos": ["All", "Todos"], "Muito alto": ["Very high", "Muy alto"], "Alto": ["High", "Alto"], "Alta": ["High", "Alta"], "Médio": ["Medium", "Medio"], "Média": ["Medium", "Media"], "Baixo": ["Low", "Bajo"], "Abaixo de US$ 5 mil": ["Below US$ 5k", "Menos de US$ 5 mil"], "US$ 5 a 15 mil": ["US$ 5k to 15k", "US$ 5 a 15 mil"], "US$ 15 a 40 mil": ["US$ 15k to 40k", "US$ 15 a 40 mil"], "Acima de US$ 40 mil": ["Above US$ 40k", "Más de US$ 40 mil"], "Empresa 360°": ["Company 360°", "Empresa 360°"], "Escolha uma empresa da última prospecção para abrir a ficha completa (contato, score, CNPJ e decisão de BDR), ou uma empresa da base do Hub.": ["Pick a company from the last prospecting run to open the full profile (contact, score, tax ID and BDR decision), or a company from the Hub base.", "Elija una empresa de la última prospección para abrir la ficha completa (contacto, score, ID fiscal y decisión de BDR), o una empresa de la base del Hub."], "Selecione uma empresa acima.": ["Select a company above.", "Seleccione una empresa arriba."], "CNAE / CIIU & Mapeamento de Segmentos": ["CNAE / ISIC & Segment Mapping", "CNAE / CIIU y Mapeo de Segmentos"], "Catálogo de atividades econômicas prioritárias e cruzamento com o motor de prospecção da Bertolini BSA.": ["Catalog of priority economic activities, cross-referenced with the Bertolini BSA prospecting engine.", "Catálogo de actividades económicas prioritarias y cruce con el motor de prospección de Bertolini BSA."], "Matriz CNAE Monitorada": ["Monitored CNAE Matrix", "Matriz CNAE Monitoreada"], "Filtro de Relevância BSA": ["BSA Relevance Filter", "Filtro de Relevancia BSA"], "Código CNAE": ["CNAE Code", "Código CNAE"], "Denominação / Descrição da Atividade": ["Activity Name / Description", "Denominación / Descripción de la Actividad"], "CIIU Rev.4 (LATAM)": ["ISIC Rev.4 (LATAM)", "CIIU Rev.4 (LATAM)"], "Segmento Mapeado no Motor": ["Segment Mapped in Engine", "Segmento Mapeado en el Motor"], "Relevância BSA": ["BSA Relevance", "Relevancia BSA"], "Buscar CNAE ou Descrição": ["Search CNAE or description", "Buscar CNAE o descripción"], "Ex: 5211-7, 5210, Depósitos, Logística...": ["E.g.: 5211-7, 5210, Warehouses, Logistics...", "Ej.: 5211-7, 5210, Depósitos, Logística..."], "Radar de Mercado": ["Market Radar", "Radar de Mercado"], "Empresas novas (fora da base do Hub) detectadas nas prospecções de todos os países, com contato imediato e exportação completa.": ["New companies (outside the Hub base) detected in prospecting runs across all countries, with immediate contact info and full export.", "Empresas nuevas (fuera de la base del Hub) detectadas en las prospecciones de todos los países, con contacto inmediato y exportación completa."], "Faça uma prospecção no Mapa de Prospecção para detectar empresas que ainda não estão na base. O radar acumula as buscas de todos os países.": ["Run a search in the Prospecting Map to detect companies that are not in the base yet. The radar accumulates searches from all countries.", "Realice una búsqueda en el Mapa de Prospección para detectar empresas que aún no están en la base. El radar acumula las búsquedas de todos los países."], "46 de 46 países": ["46 of 46 countries", "46 de 46 países"], "Países monitorados": ["Monitored countries", "Países monitoreados"], "Países com empresas": ["Countries with companies", "Países con empresas"], "Empresas no filtro": ["Companies in filter", "Empresas en el filtro"], "No radar": ["In radar", "En el radar"], "Movimentação": ["Activity", "Movimiento"], "Faixa de IDH": ["HDI range", "Rango de IDH"], "Continente": ["Continent", "Continente"], "Continente / região": ["Continent / region", "Continente / región"], "Renda per capita": ["Income per capita", "Ingreso per cápita"], "Score mínimo": ["Minimum score", "Score mínimo"], "Só com e-mail": ["Only with e-mail", "Solo con e-mail"], "Busca livre": ["Free search", "Búsqueda libre"], "Limpar filtros": ["Clear filters", "Limpiar filtros"], "Limpar radar": ["Clear radar", "Limpiar radar"], "Prospectar": ["Prospect", "Prospectar"], "Exportar todas (CSV)": ["Export all (CSV)", "Exportar todas (CSV)"], "Exportar todas (XLSX)": ["Export all (XLSX)", "Exportar todas (XLSX)"], "Com e-mail": ["With e-mail", "Con e-mail"], "Com telefone": ["With phone", "Con teléfono"], "Contato imediato": ["Immediate contact", "Contacto inmediato"], "Local · País": ["Location · Country", "Ubicación · País"], "Doc. fiscal": ["Tax ID", "ID fiscal"], "País": ["Country", "País"], "IDH (2023)": ["HDI (2023)", "IDH (2023)"], "Enriquecer CNPJs (BrasilAPI)": ["Enrich CNPJs (BrasilAPI)", "Enriquecer CNPJ (BrasilAPI)"], "A exportação respeita os filtros acima e traz todas as colunas disponíveis.": ["The export follows the filters above and includes every available column.", "La exportación respeta los filtros de arriba e incluye todas las columnas disponibles."], "Empresa, cidade, e-mail, site...": ["Company, city, e-mail, website...", "Empresa, ciudad, e-mail, sitio web..."], "ICP & Score": ["ICP & Score", "ICP y Score"], "Relatório dinâmico consolidando empresas extraídas do Mapa de Prospecção Externa e do Hub de Ingestão.": ["Dynamic report consolidating companies extracted from the External Prospecting Map and the Ingestion Hub.", "Informe dinámico que consolida empresas extraídas del Mapa de Prospección Externa y del Hub de Ingestión."], "Matriz de Atribuição de Score ICP": ["ICP Score Assignment Matrix", "Matriz de Asignación de Score ICP"], "Critérios padrão ativos.": ["Default criteria active.", "Criterios estándar activos."], "Telefone Direto (+30 pts)": ["Direct phone (+30 pts)", "Teléfono directo (+30 pts)"], "E-mail Corporativo (+25 pts)": ["Corporate e-mail (+25 pts)", "E-mail corporativo (+25 pts)"], "Website Oficial (+20 pts)": ["Official website (+20 pts)", "Sitio web oficial (+20 pts)"], "Segmento Alvo Intralogístico (+25 pts)": ["Intralogistics target segment (+25 pts)", "Segmento objetivo intralogístico (+25 pts)"], "Score 70+ (Alta Prioridade)": ["Score 70+ (High priority)", "Score 70+ (Alta prioridad)"], "Score 45-69 (Média Prioridade)": ["Score 45-69 (Medium priority)", "Score 45-69 (Prioridad media)"], "Prospects Mapeados": ["Mapped prospects", "Prospectos mapeados"], "Com Contato Completo": ["With complete contact", "Con contacto completo"], "Canais de Contato Puxados": ["Contact channels pulled", "Canales de contacto obtenidos"], "Ranking de Empresas por Score (Puxado do Mapa de Prospecção & Hub)": ["Company ranking by score (from Prospecting Map & Hub)", "Ranking de empresas por score (del Mapa de Prospección y Hub)"], "Realize uma prospecção no mapa ou carregue uma base para gerar o relatório.": ["Run a prospecting search on the map or load a base to generate the report.", "Realice una prospección en el mapa o cargue una base para generar el informe."], "Localização": ["Location", "Ubicación"], "Segmento": ["Segment", "Segmento"], "Score": ["Score", "Score"]}, SEG = {"Depósitos de mercadorias para terceiros, exceto armazéns gerais e guarda-móveis": ["Third-party goods warehousing (excl. general warehouses and furniture storage)", "Depósitos de mercancías para terceros (excepto almacenes generales y guardamuebles)"], "Self storage e guarda-móveis": ["Self storage and furniture storage", "Self storage y guardamuebles"], "Operador logístico": ["Logistics operator (3PL)", "Operador logístico (3PL)"], "Centro de distribuição": ["Distribution center", "Centro de distribución"], "Transportadora": ["Carrier / trucking company", "Transportista"], "Cadeia fria": ["Cold chain", "Cadena de frío"], "Alimentos": ["Food", "Alimentos"], "Bebidas": ["Beverages", "Bebidas"], "Vinícola": ["Winery", "Vitivinícola"], "Eletrodomésticos": ["Home appliances", "Electrodomésticos"], "Autopeças": ["Auto parts", "Autopartes"], "Automotiva": ["Automotive", "Automotriz"], "Metalúrgica": ["Metalworking", "Metalúrgica"], "Moveleira": ["Furniture", "Muebles"], "Madeira e derivados": ["Wood and wood products", "Madera y derivados"], "Farmacêutica": ["Pharmaceutical", "Farmacéutica"], "Saúde e hospitalar": ["Healthcare and hospital supplies", "Salud y hospitalario"], "Atacadista": ["Wholesale", "Mayorista"], "Supermercado": ["Supermarket", "Supermercado"], "Varejo": ["Retail", "Comercio minorista"], "E-commerce": ["E-commerce", "Comercio electrónico"], "Agronegócio": ["Agribusiness", "Agronegocio"], "Fertilizantes": ["Fertilizers", "Fertilizantes"], "Papel e celulose": ["Paper and pulp", "Papel y celulosa"], "Plásticos": ["Plastics", "Plásticos"], "Embalagens": ["Packaging", "Embalajes"], "Química": ["Chemicals", "Química"], "Têxtil": ["Textile", "Textil"], "Construção": ["Construction", "Construcción"], "Siderurgia": ["Steel industry", "Siderurgia"], "Indústria geral": ["General manufacturing", "Industria general"]}, COUNTRY = {"Alemanha": ["Germany", "Alemania"], "Angola": ["Angola", "Angola"], "Argentina": ["Argentina", "Argentina"], "Arábia Saudita": ["Saudi Arabia", "Arabia Saudita"], "Austrália": ["Australia", "Australia"], "Bélgica": ["Belgium", "Bélgica"], "Bolívia": ["Bolivia", "Bolivia"], "Brasil": ["Brazil", "Brasil"], "Canadá": ["Canada", "Canadá"], "Chile": ["Chile", "Chile"], "China": ["China", "China"], "Colômbia": ["Colombia", "Colombia"], "Coreia do Sul": ["South Korea", "Corea del Sur"], "Costa Rica": ["Costa Rica", "Costa Rica"], "Egito": ["Egypt", "Egipto"], "El Salvador": ["El Salvador", "El Salvador"], "Emirados Árabes Unidos": ["United Arab Emirates", "Emiratos Árabes Unidos"], "Equador": ["Ecuador", "Ecuador"], "Espanha": ["Spain", "España"], "Estados Unidos": ["United States", "Estados Unidos"], "França": ["France", "Francia"], "Guatemala": ["Guatemala", "Guatemala"], "Honduras": ["Honduras", "Honduras"], "Índia": ["India", "India"], "Indonésia": ["Indonesia", "Indonesia"], "Itália": ["Italy", "Italia"], "Jamaica": ["Jamaica", "Jamaica"], "Japão": ["Japan", "Japón"], "Marrocos": ["Morocco", "Marruecos"], "México": ["Mexico", "México"], "Moçambique": ["Mozambique", "Mozambique"], "Nicarágua": ["Nicaragua", "Nicaragua"], "Países Baixos": ["Netherlands", "Países Bajos"], "Panamá": ["Panama", "Panamá"], "Paraguai": ["Paraguay", "Paraguay"], "Peru": ["Peru", "Perú"], "Polônia": ["Poland", "Polonia"], "Portugal": ["Portugal", "Portugal"], "Reino Unido": ["United Kingdom", "Reino Unido"], "República Dominicana": ["Dominican Republic", "República Dominicana"], "Trinidad e Tobago": ["Trinidad and Tobago", "Trinidad y Tobago"], "Turquia": ["Turkey", "Turquía"], "Uruguai": ["Uruguay", "Uruguay"], "Venezuela": ["Venezuela", "Venezuela"], "Vietnã": ["Vietnam", "Vietnam"], "África do Sul": ["South Africa", "Sudáfrica"], "África": ["Africa", "África"], "América Central e Caribe": ["Central America and Caribbean", "América Central y el Caribe"], "América do Norte": ["North America", "América del Norte"], "América do Sul": ["South America", "América del Sur"], "Ásia": ["Asia", "Asia"], "Europa": ["Europe", "Europa"], "Oceania": ["Oceania", "Oceanía"], "Oriente Médio": ["Middle East", "Oriente Medio"]}, PHRASES = [["prospects exibidos em", "prospects shown within", "prospectos mostrados en"], ["locais examinados", "places examined", "lugares examinados"], ["compatíveis", "matching", "compatibles"], ["rejeitados pelo filtro", "rejected by the filter", "rechazados por el filtro"], ["Fonte:", "Source:", "Fuente:"], ["Falha:", "Failure:", "Falla:"], ["Consultando Overture Maps em blocos para", "Querying Overture Maps in blocks for", "Consultando Overture Maps por bloques para"], ["Buscas amplas podem levar alguns minutos", "Wide searches can take a few minutes", "Las búsquedas amplias pueden tardar unos minutos"], ["Acordando o servidor do Render (pode levar até 1 minuto)", "Waking up the Render server (can take up to 1 minute)", "Despertando el servidor de Render (puede tardar hasta 1 minuto)"], ["Resultado PARCIAL", "PARTIAL result", "Resultado PARCIAL"], ["países na faixa", "countries in range", "países en el rango"], ["renda per capita", "income per capita", "ingreso per cápita"], ["Uruguai", "Uruguay", "Uruguay"]];
+  var lang = 'pt';
+  try { lang = localStorage.getItem('paim_lang') || 'pt'; } catch (e) {}
+  if (['pt', 'en', 'es'].indexOf(lang) < 0) lang = 'pt';
+  window.PAIM_LANG = lang;
+  var orig = new WeakMap(), last = new WeakMap(), aOrig = new WeakMap();
+  var ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip'];
+  function ix() { return lang === 'en' ? 0 : 1; }
+  function esc(r) { return r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  function tr(text) {
+    var t = String(text).replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    var d = DICT[t] || SEG[t] || COUNTRY[t];
+    if (d) return d[ix()];
+    var m = /^(.+?) · IDH (.+)$/.exec(t);
+    if (m) return (COUNTRY[m[1]] ? COUNTRY[m[1]][ix()] : m[1]) + ' · ' + (lang === 'en' ? 'HDI ' : 'IDH ') + m[2];
+    m = /^Todas as atividades \((.*)\)$/.exec(t);
+    if (m) return DICT['Todas as atividades'][ix()] + ' (' + m[1] + ')';
+    m = /^de (\d+) (no radar|monitorados)$/.exec(t);
+    if (m) return (lang === 'en' ? 'of ' : 'de ') + m[1] + ' ' + (m[2] === 'no radar' ? (lang === 'en' ? 'in radar' : 'en el radar') : (lang === 'en' ? 'monitored' : 'monitoreados'));
+    m = /^RAIO: (.*)$/.exec(t);
+    if (m) return DICT['RAIO:'][ix()] + ' ' + m[1];
+    var out = t, ch = false;
+    PHRASES.forEach(function (p) {
+      var to = p[lang === 'en' ? 1 : 2];
+      if (out.indexOf(p[0]) >= 0) { out = out.split(p[0]).join(to); ch = true; }
+    });
+    return ch ? out : null;
+  }
+  function lead(s) { return (/^\s*/.exec(s) || [''])[0]; }
+  function trail(s) { return (/\s*$/.exec(s) || [''])[0]; }
+
+  function doNode(n) {
+    var p = n.parentNode;
+    if (!p) return;
+    var tag = p.nodeName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA') return;
+    if (tag === 'OPTION' && !p.hasAttribute('value')) return;   // nunca altera o valor de uma <option> sem value
+    var cur = n.nodeValue, o = orig.get(n);
+    if (o === undefined || cur !== last.get(n)) { o = cur; orig.set(n, o); }  // o app reescreveu o texto → novo original
+    var res = lang === 'pt' ? null : tr(o);
+    var val = res == null ? o : lead(o) + res + trail(o);
+    if (val !== cur) n.nodeValue = val;
+    last.set(n, val);
+  }
+  function doAttrs(el) {
+    var rec = aOrig.get(el) || {};
+    ATTRS.forEach(function (a) {
+      if (!el.hasAttribute(a)) return;
+      var cur = el.getAttribute(a), r = rec[a];
+      if (!r || cur !== r.last) r = { o: cur, last: cur };
+      var res = lang === 'pt' ? null : tr(r.o);
+      var val = res == null ? r.o : res;
+      if (val !== cur) el.setAttribute(a, val);
+      r.last = val; rec[a] = r;
+    });
+    aOrig.set(el, rec);
+  }
+  var obs = null, timer = null;
+  function run() {
+    if (obs) obs.disconnect();
+    TARGETS.forEach(function (id) {
+      var root = document.getElementById(id);
+      if (!root) return;
+      var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), n, list = [];
+      while ((n = w.nextNode())) list.push(n);
+      list.forEach(doNode);
+      root.querySelectorAll('[placeholder],[title],[aria-label],[data-tip]').forEach(doAttrs);
+    });
+    document.documentElement.setAttribute('lang', lang === 'pt' ? 'pt-BR' : lang);
+    document.querySelectorAll('.langbar button').forEach(function (b) { b.classList.toggle('on', b.dataset.lang === lang); });
+    watch();
+  }
+  function watch() {
+    if (!obs) obs = new MutationObserver(function () { clearTimeout(timer); timer = setTimeout(run, 60); });
+    TARGETS.forEach(function (id) {
+      var root = document.getElementById(id);
+      if (root) obs.observe(root, { childList: true, subtree: true, characterData: true });
+    });
+  }
+  function setLang(l) {
+    lang = l; window.PAIM_LANG = l;
+    try { localStorage.setItem('paim_lang', l); } catch (e) {}
+    run();
+    // a tabela de prospects tem links de pesquisa por idioma: redesenha se houver linhas
+    try { if (typeof window.PAIM_REDRAW === 'function') window.PAIM_REDRAW(); } catch (e) {}
+  }
+  function addBars() {
+    TARGETS.forEach(function (id) {
+      var root = document.getElementById(id);
+      if (!root || root.querySelector(':scope > .langbar')) return;
+      var bar = document.createElement('div');
+      bar.className = 'langbar';
+      bar.innerHTML = '<span class="lang-lbl">Idioma / Language</span>'
+        + '<button type="button" data-lang="en" title="English">EN</button>'
+        + '<button type="button" data-lang="es" title="Español">ES</button>'
+        + '<button type="button" data-lang="pt" title="Português">PT</button>';
+      bar.addEventListener('click', function (e) {
+        var b = e.target.closest('button[data-lang]');
+        if (b) setLang(b.dataset.lang);
+      });
+      root.insertBefore(bar, root.firstChild);
+    });
+  }
+  function init() { addBars(); run(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  window.PAIM_SETLANG = setLang;
 })();
 </script>
 </body></html>

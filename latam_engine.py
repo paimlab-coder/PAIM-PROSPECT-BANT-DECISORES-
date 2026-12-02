@@ -24,6 +24,7 @@ import time
 import unicodedata
 import urllib.parse
 import urllib.request
+import precisao as _prec
 from pathlib import Path
 
 SUPPORTED = {
@@ -231,10 +232,11 @@ NAME_TERMS_INTL.update({
 def segment_terms(segment: str, segment_es: str = '', segment_en: str = ''):
     cats, names = SEGMENTS.get(norm(segment), ([], []))
     names = names + NAME_TERMS_INTL.get(norm(segment), [])
-    extra = [w for w in re.split(r'[\s,;/]+', norm(segment_es) + ' ' + norm(segment_en)) if len(w) > 3]
+    # Palavras genericas ("centro", "center", "servicios"...) nao viram termo: casavam com escolas e clinicas.
+    extra = _prec.useful_words(segment_es, segment_en)
     if not cats and not names:
         # Segmento desconhecido: usa as palavras do proprio nome do segmento.
-        words = [w for w in re.split(r'[\s,;/]+', norm(segment)) if len(w) > 3]
+        words = _prec.useful_words(segment)
         return words, words + extra
     return cats, names + extra
 
@@ -624,7 +626,7 @@ def name_of(rec):
 
 
 # ---------------------------------------------------------------- prospeccao
-def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_score=0, segment_en='', reader_factory=None, lat=None, lon=None):
+def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_score=0, segment_en='', reader_factory=None, lat=None, lon=None, precisao='alta'):
     iso = (iso or '').upper()
     if iso not in SUPPORTED:
         raise ValueError(f'País não suportado: {iso}. Disponíveis: {", ".join(sorted(SUPPORTED))}.')
@@ -700,6 +702,9 @@ def prospect(iso, region, city, segment, segment_es='', km=60, limit=50, min_sco
             hit_cat = any(_stem(t) in cats_s for t in cat_terms)
             hit_name = any(t in nm for t in name_terms)
             if not empresa or not (hit_cat or hit_name):
+                rejected += 1
+                continue
+            if _prec.denied(empresa, cats, segment, precisao):
                 rejected += 1
                 continue
             matched += 1
