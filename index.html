@@ -1075,9 +1075,9 @@
                                 </div>
                                 <div>
                                     <label>
-                                        RAIO: <b id="mRadiusLabel">60 km</b>
+                                        RAIO: <b id="mRadiusLabel">20 km</b>
                                     </label>
-                                    <input id="mRadius" type="range" min="5" max="250" step="5" value="60">
+                                    <input id="mRadius" type="range" min="5" max="250" step="5" value="20">
                                 </div>
                                 <div>
                                     <label>SCORE DE CONTATO</label>
@@ -1091,19 +1091,19 @@
                                     <label>LIMITE</label>
                                     <select id="mLimit">
                                         <option>25</option>
-                                        <option selected="">50</option>
+                                        <option>50</option>
                                         <option>100</option>
                                         <option>200</option>
                                         <option>500</option>
                                         <option>1000</option>
-                                        <option>1500</option>
+                                        <option selected>1500</option>
                                     </select>
                                 </div>
                                 <div>
                                     <label>PRECISÃO</label>
                                     <select id="mPrecisao" title="Alta: rejeita escolas, clínicas, igrejas, hotéis etc. e exige termos do segmento. Ampla: mais resultados, menos exatos.">
-                                        <option value="alta" selected>Alta (recomendada)</option>
-                                        <option value="ampla">Ampla (mais leads)</option>
+                                        <option value="alta">Alta (recomendada)</option>
+                                        <option value="ampla" selected>Ampla (mais leads)</option>
                                     </select>
                                 </div>
                             </div>
@@ -2528,7 +2528,14 @@
                             const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: c.signal }).finally(() => clearTimeout(t));
                             if (r.status === 429 || r.status >= 500) { last = Error(`OpenStreetMap ocupado (HTTP ${r.status})`); continue }
                             if (!r.ok) throw Error(`OpenStreetMap respondeu HTTP ${r.status}`);
-                            return await r.json()
+                            const txt = await r.text();
+                            let j;
+                            try { j = JSON.parse(txt) } catch (_) {
+                                // Overpass devolve XML/HTML quando está sobrecarregado ou estoura tempo/memória
+                                last = Error('OpenStreetMap devolveu uma resposta de erro (servidor sobrecarregado). Tente de novo em 1 a 2 minutos ou reduza o raio/limite.');
+                                continue
+                            }
+                            return j
                         } catch (e) { last = e.name === 'AbortError' ? Error('o OpenStreetMap demorou demais para responder') : e }
                     }
                     throw last || Error('OpenStreetMap indisponível')
@@ -2649,6 +2656,11 @@
                         } else {
                         r = await fetchT(apiUrl('/api/prospect') + '?' + qs.toString(), 12 * 60 * 1000)
                           , text = await r.text();
+                        if (r.status === 429) {
+                            const be = Error('O servidor ainda está processando outra busca (HTTP 429). Aguarde 2 a 3 minutos, sem clicar de novo, e tente outra vez.');
+                            be.busy = true;
+                            throw be
+                        }
                         try {
                             d = JSON.parse(text)
                         } catch (_) {
@@ -2711,7 +2723,7 @@
                         $('mStatus').textContent = `${Prospect.rows.length} prospects exibidos em ${d.radius_km || d.requested_km || p.km} km. ${d.scanned} locais examinados; ${d.matched} compatíveis` + (d.tiles_total ? `; ${d.tiles_processed || 0}/${d.tiles_total} blocos processados` : `; ${d.rejected || 0} rejeitados pelo filtro`) + `. ${p.city}/${p.uf} · ${p.country}. Fonte: ${d.fonte || 'Overture Maps'}.` + (d.osm ? ` O motor Overture ainda não atende ${p.country}; resultado do OpenStreetMap, que costuma ter menos telefones e e-mails cadastrados.` + (d.capped ? ` Raio limitado a 50 km nesta fonte (pedido: ${p.km} km).` : '') : '') + (d.partial ? ' Resultado parcial: alguns blocos falharam.' : '') + (d.truncated ? ' Área muito grande: a leitura parou no teto de segurança; reduza o raio para cobrir tudo.' : '') + (p.country_iso !== 'BR' && !d.country_iso ? ' Atenção: o backend não confirmou suporte a países fora do Brasil; confira se os resultados são da cidade certa.' : '')
                         if (d.aviso) $('mStatus').textContent += ' ⚠ ' + d.aviso;
                     } catch (e) {
-                        if (!Prospect._osmTried && !/Sess[aã]o expirada|n[aã]o autenticad/i.test(e.message || '')) {
+                        if (!e.busy && !Prospect._osmTried && !/Sess[aã]o expirada|n[aã]o autenticad/i.test(e.message || '')) {
                             Prospect._osmTried = true;
                             Prospect._osmOnly = true;
                             $('mStatus').textContent = 'Motor Overture indisponível agora (' + String(e.message || e).slice(0, 120) + '). Usando OpenStreetMap…';
@@ -3367,6 +3379,8 @@
                 }
                 // Traduz falhas de rede em mensagens úteis
                 async function explainFailure(e, p) {
+                    if (e.busy)
+                        return e.message;
                     if (e.name === 'AbortError')
                         return `A busca excedeu 12 minutos e foi cancelada. Tente um limite menor (${p.limit} → 200) ou um raio menor; no plano gratuito do Render, buscas grandes podem estourar a memória.`;
                     if (/\b429\b|too many requests/i.test(e.message || '')) {
@@ -3925,6 +3939,11 @@
                                 el.value = ''
                         }
                         );
+                        // Padrão: raio 20 km, limite 1500, precisão ampla (mais leads)
+                        const _r = $('mRadius'); if (_r) _r.value = 20;
+                        const _rl = $('mRadiusLabel'); if (_rl) _rl.textContent = '20 km';
+                        const _l = $('mLimit'); if (_l) _l.value = '1500';
+                        const _p = $('mPrecisao'); if (_p) _p.value = 'ampla';
                         Prospect.rows = [];
                         renderProspects();
                     }
