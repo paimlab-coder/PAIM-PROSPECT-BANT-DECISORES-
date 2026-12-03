@@ -511,42 +511,75 @@ def normalize(f,segment,uf):
  p,name,cat=props(f);addr=(p.get('addresses') or [{}])[0] or {};co=(f.get('geometry') or {}).get('coordinates') or [None,None];phones=p.get('phones') or [];emails=p.get('emails') or [];sites=p.get('websites') or []
  contact=(20 if phones else 0)+(20 if sites else 0)+(15 if emails else 0)+(15 if addr.get('freeform') else 0)+(15 if name else 0)+15
  return{'id':f.get('id',''),'empresa':name,'origem':'Overture Maps','segmento':segment,'categoria':cat,'endereco':addr.get('freeform') or '','cidade':addr.get('locality') or '','uf':addr.get('region') or uf,'cep':addr.get('postcode') or '','telefone':phones[0] if phones else '','email':emails[0] if emails else '','website':sites[0] if sites else '','longitude':co[0] if len(co)>1 else None,'latitude':co[1] if len(co)>1 else None,'score':min(100,contact)}
-def prospect(city,uf,segment,km,limit,min_score,precisao='alta'):
- key_city=f'{uf}|{city}'
- if key_city not in CITY:raise ValueError(f'Município não configurado: {city}/{uf}')
- km=max(5,min(250,int(km)));limit=max(1,min(1500,int(limit)));lat0,lon0=CITY[key_city]
- rows=[];seen=set();scanned=matched=rejected=parse_errors=0;cached_tiles=0;processed_tiles=0;errors=[]
- specs=_tile_specs(lat0,lon0,km)
+def _iter_features_lowmem(bounds,state):
+ """VER60: le o Parquet do Overture DENTRO do processo (um arquivo por vez, so as colunas usadas e com trava de RAM),
+ reaproveitando o leitor do latam_engine. Substitui o 'overturemaps download' em subprocesso, que carregava a area
+ inteira com todas as colunas e derrubava a instancia de 512 MB do Render (reinicio sem traceback)."""
+ import latam_engine as latam
+ from overturemaps import core
+ latam._patch_overture_http(core)
+ import pyarrow.fs as pafs
+ release=latam.overture_release(core)
+ files=latam.stac_files(release,bounds)
+ fs_=pafs.S3FileSystem(anonymous=True,region='us-west-2',connect_timeout=20,request_timeout=60)
+ reader=latam.FileByFileReader(None,bounds,fs_,files=files);state['reader']=reader
+ for batch in reader:
+  cols=[c for c in latam.WANTED_COLUMNS if c in batch.schema.names]
+  if cols:batch=batch.select(cols)
+  for rec in batch.to_pylist():
+   pt=latam.point_of(rec)
+   if not pt:continue
+   rec.pop('geometry',None);rec.pop('bbox',None)
+   yield {'type':'Feature','id':rec.get('id',''),'properties':rec,'geometry':{'type':'Point','coordinates':[pt[1],pt[0]]}}
+  if latam.MAX_RSS_MB and latam._rss_mb()>latam.MAX_RSS_MB:
+   reader.truncated=True;reader.stop_reason=reader.stop_reason or f'memoria perto do limite ({latam._rss_mb()} MB)';return
+def _iter_features_cli(lat0,lon0,km,uf,city,state):
+ specs=_tile_specs(lat0,lon0,km);state['tiles_total']=len(specs)
  for tile_name,bb in specs:
   try:path,cached=_download_bbox_file(f'{uf}_{city}_{km}km_{tile_name}',bb,240)
   except subprocess.TimeoutExpired:
-   errors.append(f'{tile_name}: timeout');continue
+   state['errors'].append(f'{tile_name}: timeout');continue
   except Exception as exc:
-   errors.append(f'{tile_name}: {type(exc).__name__}: {exc}');continue
-  processed_tiles+=1;cached_tiles+=int(cached)
+   state['errors'].append(f'{tile_name}: {type(exc).__name__}: {exc}');continue
+  state['processed']+=1;state['cached']+=int(cached)
   with path.open('r',encoding='utf-8-sig') as fh:
    for line in fh:
     line=line.strip().lstrip('\x1e')
     if not line:continue
     try:f=json.loads(line)
-    except json.JSONDecodeError:parse_errors+=1;continue
-    if f.get('type')!='Feature':continue
-    co=(f.get('geometry') or {}).get('coordinates') or [None,None]
-    if len(co)<2 or co[0] is None or co[1] is None:continue
-    try:
-     if _haversine_km(lat0,lon0,float(co[1]),float(co[0]))>km:continue
-    except (TypeError,ValueError):continue
-    scanned+=1;ok,_=classify(f,segment,precisao)
-    if not ok:rejected+=1;continue
-    matched+=1;r=normalize(f,segment,uf)
-    if not r['empresa'] or r['score']<min_score or r['latitude'] is None:continue
-    k=r['id'] or (r['empresa'].lower(),round(float(r['latitude']),4),round(float(r['longitude']),4))
-    if k in seen:continue
-    seen.add(k);rows.append(r)
-    if len(rows)>=limit:break
+    except json.JSONDecodeError:state['parse_errors']+=1;continue
+    yield f
+def prospect(city,uf,segment,km,limit,min_score,precisao='alta'):
+ key_city=f'{uf}|{city}'
+ if key_city not in CITY:raise ValueError(f'Município não configurado: {city}/{uf}')
+ km=max(5,min(250,int(km)));limit=max(1,min(1500,int(limit)));lat0,lon0=CITY[key_city]
+ rows=[];seen=set();scanned=matched=rejected=0
+ state={'errors':[],'processed':0,'cached':0,'parse_errors':0,'tiles_total':0,'reader':None}
+ # Padrao: leitura em processo com trava de memoria. OVERTURE_BR_CLI=1 volta ao metodo antigo (subprocesso).
+ use_cli=os.environ.get('OVERTURE_BR_CLI','0')=='1'
+ feats=_iter_features_cli(lat0,lon0,km,uf,city,state) if use_cli else _iter_features_lowmem(bbox(lat0,lon0,km),state)
+ for f in feats:
+  if f.get('type')!='Feature':continue
+  co=(f.get('geometry') or {}).get('coordinates') or [None,None]
+  if len(co)<2 or co[0] is None or co[1] is None:continue
+  try:
+   if _haversine_km(lat0,lon0,float(co[1]),float(co[0]))>km:continue
+  except (TypeError,ValueError):continue
+  scanned+=1;ok,_=classify(f,segment,precisao)
+  if not ok:rejected+=1;continue
+  matched+=1;r=normalize(f,segment,uf)
+  if not r['empresa'] or r['score']<min_score or r['latitude'] is None:continue
+  k=r['id'] or (r['empresa'].lower(),round(float(r['latitude']),4),round(float(r['longitude']),4))
+  if k in seen:continue
+  seen.add(k);rows.append(r)
   if len(rows)>=limit:break
- if not processed_tiles and errors:raise RuntimeError('Nenhum bloco foi concluído. '+' | '.join(errors[:3]))
- return{'ok':True,'rows':rows,'scanned':scanned,'matched':matched,'rejected':rejected,'parse_errors':parse_errors,'cached':cached_tiles==processed_tiles and processed_tiles>0,'radius_km':km,'tiles_total':len(specs),'tiles_processed':processed_tiles,'tiles_cached':cached_tiles,'partial':bool(errors),'warnings':errors[:10]}
+ errors=state['errors']
+ if use_cli and not state['processed'] and errors:raise RuntimeError('Nenhum bloco foi concluído. '+' | '.join(errors[:3]))
+ reader=state['reader'];truncated=bool(reader is not None and getattr(reader,'truncated',False))
+ out={'ok':True,'rows':rows,'scanned':scanned,'matched':matched,'rejected':rejected,'parse_errors':state['parse_errors'],'radius_km':km,'partial':bool(errors),'warnings':errors[:10],'truncated':truncated}
+ if use_cli:out.update({'cached':state['cached']==state['processed'] and state['processed']>0,'tiles_total':state['tiles_total'],'tiles_processed':state['processed'],'tiles_cached':state['cached']})
+ if truncated:out['aviso']='Resultado PARCIAL: a leitura parou para nao derrubar o servidor gratuito ('+(reader.stop_reason or 'memoria')+'). Use raio menor ou tente de novo.'
+ return out
 
 class H(BaseHTTPRequestHandler):
  def out(self,c,o,t='application/json; charset=utf-8'):
