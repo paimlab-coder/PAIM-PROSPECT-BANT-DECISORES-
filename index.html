@@ -2518,20 +2518,54 @@
                     "Madeira e derivados": ['["industrial"~"sawmill|wood"]', '["man_made"="works"]["product"~"wood|timber|lumber|plywood",i]', '["name"~"madeireira|serraria|aserradero|maderera|sawmill|lumber|timber",i]'],
                     "Self storage e guarda-móveis": ['["shop"="storage_rental"]', '["name"~"self.?storage|guarda.?m[oó]veis|guardamuebles|mini.?bodega",i]']
                 };
-                const OSM_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+                // VER60: espelhos Overpass. Alguns respondem HTTP 200 com pagina XML/HTML de erro (ex.: banco fora do ar);
+                // isso NAO pode virar "Unexpected token '<'": e tratado como falha do espelho e o proximo e tentado.
+                const OSM_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
                 const distKm = (a, b, c, d) => { const R = 6371, r = x => x * Math.PI / 180, x = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)) };
+                // Extrai a mensagem util de uma pagina de erro do Overpass (XML/HTML ou texto puro).
+                function overpassErrText(t) {
+                    const plain = String(t || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+                    const m = plain.match(/Error\s*:\s*(.{0,160})/i);
+                    return (m ? m[1] : plain.slice(0, 160)).trim();
+                }
                 async function overpass(query) {
-                    let last;
+                    const fails = [];
+                    const host = ep => ep.replace(/^https?:\/\//, '').split('/')[0];
                     for (const ep of OSM_ENDPOINTS) {
-                        try {
-                            const c = new AbortController(), t = setTimeout(() => c.abort(), 120000);
-                            const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: c.signal }).finally(() => clearTimeout(t));
-                            if (r.status === 429 || r.status >= 500) { last = Error(`OpenStreetMap ocupado (HTTP ${r.status})`); continue }
-                            if (!r.ok) throw Error(`OpenStreetMap respondeu HTTP ${r.status}`);
-                            return await r.json()
-                        } catch (e) { last = e.name === 'AbortError' ? Error('o OpenStreetMap demorou demais para responder') : e }
+                        // Ate 2 tentativas no mesmo espelho quando ele so esta ocupado (429/502/503/504).
+                        for (let attempt = 0; attempt < 2; attempt++) {
+                            let busy = false;
+                            try {
+                                const c = new AbortController(), t = setTimeout(() => c.abort(), 120000);
+                                const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: c.signal }).finally(() => clearTimeout(t));
+                                const text = await r.text();
+                                if (r.status === 429 || r.status >= 500) {
+                                    busy = true;
+                                    fails.push(`${host(ep)}: ocupado (HTTP ${r.status})`);
+                                } else if (!r.ok) {
+                                    fails.push(`${host(ep)}: HTTP ${r.status} ${overpassErrText(text)}`);
+                                } else {
+                                    let d = null;
+                                    try { d = JSON.parse(text) } catch (_) { }
+                                    if (d && Array.isArray(d.elements)) {
+                                        // Timeout/memoria do Overpass chega como "remark" dentro de um JSON valido.
+                                        if (!d.elements.length && d.remark && /error|timed out|out of memory/i.test(d.remark))
+                                            fails.push(`${host(ep)}: ${String(d.remark).slice(0, 160)}`);
+                                        else
+                                            return d;
+                                    } else {
+                                        // HTTP 200 com XML/HTML: o espelho esta com problema (nao e JSON).
+                                        fails.push(`${host(ep)}: resposta invalida (${overpassErrText(text) || 'nao veio JSON'})`);
+                                    }
+                                }
+                            } catch (e) {
+                                fails.push(`${host(ep)}: ${e.name === 'AbortError' ? 'demorou mais de 2 min' : (e.message || e)}`);
+                            }
+                            if (!busy || attempt) break;
+                            await new Promise(ok => setTimeout(ok, 4000));
+                        }
                     }
-                    throw last || Error('OpenStreetMap indisponível')
+                    throw Error('OpenStreetMap indisponível no momento [' + fails.join(' · ') + ']');
                 }
                 // Precisao (OSM): instituicoes que nao sao alvo B2B de armazenagem/intralogistica.
                 const OSM_DENY = /(^|[^a-z0-9])(escuela|escola|colegio|liceo|school|kinder|jardin de infantes|creche|guarderia|universidad|universidade|university|facultad|faculdade|odontol|dental|dentista|dentist|clinica|clinic|consultorio|policlinica|sanatorio|residencia|residencial|estudiantil|student|hostel|hotel|pousada|posada|iglesia|igreja|church|parroquia|capilla|templo|restaurante|restaurant|parrilla|pizzeria|cafeteria|lanchonete|heladeria|panaderia|gimnasio|gym|peluqueria|barberia|estetica|veterinaria|psicolog|kinesiolog|fisioterap|oftalm|juzgado|municipalidad|intendencia|comisaria|bomberos|biblioteca|museo|teatro|funeraria|cementerio|club deportivo|club social|estadio)/;
@@ -2544,7 +2578,7 @@
                     const seg = p.segment || (item && item.seg) || '';
                     const filters = OSM_FILTERS[seg] || OSM_W;
                     const q = [p.city, p.uf, p.country].filter(Boolean).join(', ');
-                    $('mStatus').innerHTML = `O motor Overture ainda não atende ${esc(p.country)}. Localizando ${esc(p.city)} no OpenStreetMap…<div class="progress"><i style="width:45%"></i></div>`;
+                    $('mStatus').innerHTML = `${p.country_iso === 'BR' ? 'Motor Overture falhou nesta busca' : 'O motor Overture ainda não atende ' + esc(p.country)}. Localizando ${esc(p.city)} no OpenStreetMap…<div class="progress"><i style="width:45%"></i></div>`;
                     let g = await getJSON(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=pt-BR&countrycodes=${p.country_iso.toLowerCase()}&q=${encodeURIComponent(q)}`, 25000);
                     if (!g || !g[0]) g = await getJSON(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=${p.country_iso.toLowerCase()}&q=${encodeURIComponent(p.city)}`, 25000);
                     if (!g || !g[0]) throw Error(`cidade não localizada no OpenStreetMap: ${q}.`);
@@ -2708,17 +2742,18 @@
                         renderSources();
                         renderGov();
                         loadIntel(p);
-                        $('mStatus').textContent = `${Prospect.rows.length} prospects exibidos em ${d.radius_km || d.requested_km || p.km} km. ${d.scanned} locais examinados; ${d.matched} compatíveis` + (d.tiles_total ? `; ${d.tiles_processed || 0}/${d.tiles_total} blocos processados` : `; ${d.rejected || 0} rejeitados pelo filtro`) + `. ${p.city}/${p.uf} · ${p.country}. Fonte: ${d.fonte || 'Overture Maps'}.` + (d.osm ? ` O motor Overture ainda não atende ${p.country}; resultado do OpenStreetMap, que costuma ter menos telefones e e-mails cadastrados.` + (d.capped ? ` Raio limitado a 50 km nesta fonte (pedido: ${p.km} km).` : '') : '') + (d.partial ? ' Resultado parcial: alguns blocos falharam.' : '') + (d.truncated ? ' Área muito grande: a leitura parou no teto de segurança; reduza o raio para cobrir tudo.' : '') + (p.country_iso !== 'BR' && !d.country_iso ? ' Atenção: o backend não confirmou suporte a países fora do Brasil; confira se os resultados são da cidade certa.' : '')
+                        $('mStatus').textContent = `${Prospect.rows.length} prospects exibidos em ${d.radius_km || d.requested_km || p.km} km. ${d.scanned} locais examinados; ${d.matched} compatíveis` + (d.tiles_total ? `; ${d.tiles_processed || 0}/${d.tiles_total} blocos processados` : `; ${d.rejected || 0} rejeitados pelo filtro`) + `. ${p.city}/${p.uf} · ${p.country}. Fonte: ${d.fonte || 'Overture Maps'}.` + (d.osm ? ` ${p.country_iso === 'BR' || Prospect._overtureErr ? 'O motor Overture falhou (' + (Prospect._overtureErr || 'erro') + ')' : 'O motor Overture ainda não atende ' + p.country}; resultado do OpenStreetMap, que costuma ter menos telefones e e-mails cadastrados.` + (d.capped ? ` Raio limitado a 50 km nesta fonte (pedido: ${p.km} km).` : '') : '') + (d.partial ? ' Resultado parcial: alguns blocos falharam.' : '') + (d.truncated ? ' Área muito grande: a leitura parou no teto de segurança; reduza o raio para cobrir tudo.' : '') + (p.country_iso !== 'BR' && !d.country_iso ? ' Atenção: o backend não confirmou suporte a países fora do Brasil; confira se os resultados são da cidade certa.' : '')
                         if (d.aviso) $('mStatus').textContent += ' ⚠ ' + d.aviso;
                     } catch (e) {
                         if (!Prospect._osmTried && !/Sess[aã]o expirada|n[aã]o autenticad/i.test(e.message || '')) {
                             Prospect._osmTried = true;
                             Prospect._osmOnly = true;
+                            Prospect._overtureErr = String(await explainFailure(e, p)).slice(0, 300);
                             $('mStatus').textContent = 'Motor Overture indisponível agora (' + String(e.message || e).slice(0, 120) + '). Usando OpenStreetMap…';
                             $('mSearch').disabled = false;
-                            try { return await prospect() } finally { Prospect._osmTried = false; Prospect._osmOnly = false }
+                            try { return await prospect() } finally { Prospect._osmTried = false; Prospect._osmOnly = false; Prospect._overtureErr = '' }
                         }
-                        $('mStatus').textContent = 'Falha: ' + await explainFailure(e, p);
+                        $('mStatus').textContent = 'Falha: ' + (Prospect._overtureErr ? `Overture: ${Prospect._overtureErr} | Alternativa OpenStreetMap: ` : '') + await explainFailure(e, p);
                         console.error(e)
                     } finally {
                         $('mSearch').disabled = false
