@@ -558,27 +558,34 @@ def prospect(city,uf,segment,km,limit,min_score,precisao='alta'):
  # Padrao: leitura em processo com trava de memoria. OVERTURE_BR_CLI=1 volta ao metodo antigo (subprocesso).
  use_cli=os.environ.get('OVERTURE_BR_CLI','0')=='1'
  feats=_iter_features_cli(lat0,lon0,km,uf,city,state) if use_cli else _iter_features_lowmem(bbox(lat0,lon0,km),state)
- for f in feats:
-  if f.get('type')!='Feature':continue
-  co=(f.get('geometry') or {}).get('coordinates') or [None,None]
-  if len(co)<2 or co[0] is None or co[1] is None:continue
-  try:
-   if _haversine_km(lat0,lon0,float(co[1]),float(co[0]))>km:continue
-  except (TypeError,ValueError):continue
-  scanned+=1;ok,_=classify(f,segment,precisao)
-  if not ok:rejected+=1;continue
-  matched+=1;r=normalize(f,segment,uf)
-  if not r['empresa'] or r['score']<min_score or r['latitude'] is None:continue
-  k=r['id'] or (r['empresa'].lower(),round(float(r['latitude']),4),round(float(r['longitude']),4))
-  if k in seen:continue
-  seen.add(k);rows.append(r)
-  if len(rows)>=limit:break
+ stop_exc=None
+ try:
+  for f in feats:
+   if f.get('type')!='Feature':continue
+   co=(f.get('geometry') or {}).get('coordinates') or [None,None]
+   if len(co)<2 or co[0] is None or co[1] is None:continue
+   try:
+    if _haversine_km(lat0,lon0,float(co[1]),float(co[0]))>km:continue
+   except (TypeError,ValueError):continue
+   scanned+=1;ok,_=classify(f,segment,precisao)
+   if not ok:rejected+=1;continue
+   matched+=1;r=normalize(f,segment,uf)
+   if not r['empresa'] or r['score']<min_score or r['latitude'] is None:continue
+   k=r['id'] or (r['empresa'].lower(),round(float(r['latitude']),4),round(float(r['longitude']),4))
+   if k in seen:continue
+   seen.add(k);rows.append(r)
+   if len(rows)>=limit:break
+ except Exception as exc:
+  # Falha no meio da leitura (rede, S3, memoria): devolve o que ja foi captado em vez de perder tudo
+  stop_exc=exc
  errors=state['errors']
  if use_cli and not state['processed'] and errors:raise RuntimeError('Nenhum bloco foi concluído. '+' | '.join(errors[:3]))
+ if stop_exc is not None and not rows:raise stop_exc
  reader=state['reader'];truncated=bool(reader is not None and getattr(reader,'truncated',False))
+ if stop_exc is not None:truncated=True
  out={'ok':True,'rows':rows,'scanned':scanned,'matched':matched,'rejected':rejected,'parse_errors':state['parse_errors'],'radius_km':km,'partial':bool(errors),'warnings':errors[:10],'truncated':truncated}
  if use_cli:out.update({'cached':state['cached']==state['processed'] and state['processed']>0,'tiles_total':state['tiles_total'],'tiles_processed':state['processed'],'tiles_cached':state['cached']})
- if truncated:out['aviso']='Resultado PARCIAL: a leitura parou para nao derrubar o servidor gratuito ('+(reader.stop_reason or 'memoria')+'). Use raio menor ou tente de novo.'
+ if truncated:out['aviso']='Resultado PARCIAL: a leitura parou para nao derrubar o servidor gratuito ('+((f'{type(stop_exc).__name__}: {str(stop_exc)[:120]}' if stop_exc is not None else (getattr(reader,'stop_reason','') if reader is not None else '')) or 'memoria')+'). Foram mantidas as '+str(len(rows))+' empresas ja captadas. Use raio menor ou tente de novo.'
  return out
 
 class H(BaseHTTPRequestHandler):

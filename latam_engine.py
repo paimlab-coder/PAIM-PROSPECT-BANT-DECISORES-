@@ -448,7 +448,7 @@ def s3_reader(release, bbox, source=None, filesystem=None):
     return FileByFileReader(source, bbox, filesystem)
 
 
-MAX_RSS_MB = int(os.environ.get('LATAM_MAX_RSS_MB', '400'))
+MAX_RSS_MB = int(os.environ.get('LATAM_MAX_RSS_MB', '330'))
 
 
 def _rss_mb():
@@ -515,7 +515,7 @@ class FileByFileReader:
                     if ok:
                         keep.append(rg)
                 if keep:
-                    for batch in pf.iter_batches(batch_size=2048, row_groups=keep, columns=cols):
+                    for batch in pf.iter_batches(batch_size=1024, row_groups=keep, columns=cols):
                         yield batch
                         if self.max_rss and _rss_mb() > self.max_rss:
                             self.truncated = True
